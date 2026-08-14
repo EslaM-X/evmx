@@ -99,8 +99,10 @@ evmx-trace
       serde, serde_json, tracing
 
 evmx-state
-  └── evmx-core, evmx-trace
-  └── alloy-primitives, alloy-rpc-types-trace, serde, tracing
+  └── evmx-core            ← فقط (D-b). لا evmx-trace:
+                             مدخلات v0.3-a لا يمر شيء منها عبر شجرة التنفيذ،
+                             وتفسير ERC-20 الإيصال أنسب له (10 §S-7 و§3).
+                             تُضاف عند حاجة فعلية لا تحسبًا.
 
 evmx-detectors
   └── evmx-core, evmx-trace, evmx-state

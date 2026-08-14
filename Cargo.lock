@@ -811,6 +811,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "evmx-state"
+version = "0.1.0"
+dependencies = [
+ "evmx-core",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "evmx-trace"
 version = "0.1.0"
 dependencies = [

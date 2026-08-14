@@ -62,7 +62,12 @@
 
 ## v0.3 — State Diff + StateEvidence
 
-**الهدف الوحيد:** `evmx diff` بثلاثة مصادر وسلّم سلطة.
+> **مقسَّمة إلى مرحلتين (D-a).** 0.3-a قابلة للتحقق من الـfixtures المجمَّدة،
+> و0.3-b **محجوبة على OQ-01** لأن مصادرها غير موجودة في أي fixture.
+> راجع 10-v0.3-review.md.
+
+**هدف v0.3-a:** evmx diff من prestateTracer مع تقاطعات offline المتاحة.
+**هدف v0.3-b:** إضافة مصدر RPC وسلّم السلطة الثلاثي (D-04). لا يُبنى قبل توفر مزوّد.
 
 **المخرجات**
 - `prestateTracer` diffMode + التطبيع الإجباري لـ`DATA32` (05 §3.2).
@@ -70,14 +75,18 @@
 - cross-check مع `eth_getStorageAt` / `eth_getBalance` / `eth_getTransactionCount` عند N-1 وN.
 - كشف `EVIDENCE_CONFLICT` وتصعيده.
 - تحويلات ERC-20 من الـlogs، موسومة `UNTRUSTED_INTERPRETATION`.
-- **تعريف** `AccessTimeline` كنوع وواجهة producer (بدون تنفيذ) — استعدادًا لـRISK-01.
+- ~~**تعريف** `AccessTimeline` كنوع وواجهة producer (بدون تنفيذ)~~ → **نُقلت إلى v0.4 (D-c)**: واجهة بلا منفِّذ ولا مستهلك تخالف قاعدة عدم بناء تجريد قبل استعماله. التحوّط لـRISK-01 يتحقق بتسجيل الخطر لا بتجميد واجهة.
 
 **معيار النجاح**
-1. على كل fixture: كل slot متغيّر في `prestateTracer.post` يطابق `eth_getStorageAt` عند N. صفر اختلاف.
+1. **[v0.3-b — محجوب]** على كل fixture: كل slot متغيّر في `prestateTracer.post` يطابق `eth_getStorageAt` عند N.
+
+   > **غير قابل للتحقق من الـfixtures الحالية.** لا واحدة من الأربع تحتوي `eth_getStorageAt` ولا `eth_getBalance` ولا `eth_getTransactionCount` — راجع 10 §S-1. يتطلب مزوّدًا (OQ-01) وrevision للـfixtures. **لا يُحتسب ضمن إغلاق v0.3-a**، ولا يُوصَف بأنه validated.
 2. `nonce` المرسل يزيد 1 بالضبط في كل fixture.
 3. معادلة الـbalance تُغلق، أو الفارق مُعلَّم `UNEXPLAINED_DELTA` صراحة (ممنوع الابتلاع الصامت).
 4. fixture مُصنَّع فيه تعارض متعمد بين المصدرين ⇒ المخرج `EVIDENCE_CONFLICT`، **لا** اختيار تلقائي لأحدهما.
-5. fixture بقيمة storage مختصرة (`0x4`) وأخرى كاملة لنفس القيمة ⇒ يُعتبران متطابقين بعد التطبيع.
+5. **[بنيوي فقط]** fixture بقيمة storage مختصرة (`0x4`) وأخرى كاملة لنفس القيمة ⇒ يُعتبران متطابقين بعد التطبيع.
+
+   > 51 slot عبر الأربع fixtures، **كلها مبطّنة 32 بايت أصلًا** (10 §S-6). التطبيع يبقى دفاعًا مشروعًا ويُختبَر بمدخلات مُصنَّعة، لكنه **غير مُتحقَّق على mainnet** ولا يُوصَف بغير ذلك.
 
 **خارج النطاق:** الكشف، الـreplay.
 

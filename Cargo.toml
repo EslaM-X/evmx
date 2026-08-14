@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/evmx-core", "crates/evmx-trace"]
+members = ["crates/evmx-core", "crates/evmx-state", "crates/evmx-trace"]
 
-# الـcrates الخمس الباقية (rpc / state / detectors / proof / cli) غير موجودة عمدًا.
+# الـcrates الأربع الباقية (rpc / detectors / proof / cli) غير موجودة عمدًا.
 # تُضاف عند الحاجة الفعلية لا قبلها — docs/03 §2.
 
 [workspace.package]

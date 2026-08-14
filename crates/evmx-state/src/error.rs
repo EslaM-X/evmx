@@ -1,0 +1,61 @@
+//! أخطاء `evmx-state`.
+//!
+//! كلها **صريحة**: أي شكل لم نره في الأدلة المجمَّدة يُرفض برسالة تسمّي الحقل
+//! والشكل الموجود والشكل المتوقَّع. لا ابتلاع صامت ولا قيمة افتراضية.
+//! شكل غير متوقَّع من client آخر يجب أن يظهر كاكتشاف (`RISK-03`)، لا أن يمرّ.
+
+use evmx_core::CanonError;
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum StateError {
+    #[error(transparent)]
+    Canon(#[from] CanonError),
+
+    #[error("{at}: متوقَّع كائن JSON")]
+    NotAnObject { at: String },
+
+    /// مفتاح خارج المجموعة المرصودة. **ليس عطلًا بالضرورة** — قد يكون client
+    /// يعطي أكثر مما رأينا. لكنه يوقف القراءة حتى يُفحص، لأن تجاهله يعني
+    /// بناء استنتاج على دليل قرأناه جزئيًا.
+    #[error("مفتاح غير مرصود {key:?} في {at} — أشكالنا المقيسة: {known}")]
+    UnknownField {
+        at: String,
+        key: String,
+        known: &'static str,
+    },
+
+    /// `docs/10 §S-3`: `nonce` عدد JSON و`balance` سلسلة hex في الكائن نفسه.
+    /// من يفترض تماثل الترميز ينكسر هنا — والانكسار مقصود.
+    #[error("{at}.{field}: وُجد {found} والمرصود {expected}")]
+    UnexpectedFieldForm {
+        at: String,
+        field: &'static str,
+        found: &'static str,
+        expected: &'static str,
+    },
+
+    #[error("{at}.{field}: hex غير صالح {value:?}")]
+    InvalidHex {
+        at: String,
+        field: String,
+        value: String,
+    },
+
+    #[error("{at}.{field}: {value:?} أوسع من 32 بايت")]
+    ValueTooWide {
+        at: String,
+        field: String,
+        value: String,
+    },
+
+    #[error("{at}.{field}: عدد خارج مدى u64: {value}")]
+    NumberOutOfRange {
+        at: String,
+        field: &'static str,
+        value: String,
+    },
+
+    #[error("عنوان غير صالح: {value:?}")]
+    InvalidAddress { value: String },
+}

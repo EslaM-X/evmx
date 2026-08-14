@@ -1,0 +1,17 @@
+[package]
+name         = "evmx-state"
+description  = "فروق الحالة من prestateTracer — diff صريح لا snapshot"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+
+[dependencies]
+# evmx-core فقط (D-b). لا evmx-trace: مدخلات v0.3-a لا يمر شيء منها عبر
+# شجرة التنفيذ، وتفسير ERC-20 الإيصال أنسب له (docs/10 §3 و§S-7).
+evmx-core = { path = "../evmx-core" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
