@@ -1,0 +1,40 @@
+//! أخطاء الـdomain المشتركة.
+//!
+//! قاعدة docs/03 §8: المكتبات تستخدم `thiserror` ولا تستخدم `anyhow` إطلاقًا.
+//! كل خطأ يحمل ما يكفي لتشخيصه بلا تخمين — رسالة عامة تعني تحقيقًا يدويًا لاحقًا.
+
+use thiserror::Error;
+
+/// خطأ في قراءة JSON بالقواعد الصارمة في `docs/05 §3`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum CanonError {
+    /// `docs/05 C-4` — تكرار المفاتيح يُرفض ولا يُطبَّق "آخر واحد يكسب".
+    #[error("مفتاح مكرر في نفس الكائن: {key}")]
+    DuplicateKey { key: String },
+
+    /// `docs/05 C-6` — الأعداد العشرية والأسّية ممنوعة.
+    #[error("عدد غير صحيح (عشري أو أسّي): {token}")]
+    FloatNumber { token: String },
+
+    #[error("JSON غير صالح: {0}")]
+    Malformed(String),
+}
+
+/// خطأ في بناء شجرة التنفيذ من استجابة `callTracer`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TraceError {
+    #[error("الحقل المطلوب غائب: {field} (عند الإطار {frame})")]
+    MissingField { field: &'static str, frame: String },
+
+    #[error("نوع إطار غير معروف: {kind:?}. الـparser لا يخمّن — أضِف النوع صراحة")]
+    UnknownFrameKind { kind: String },
+
+    #[error("قيمة غير صالحة للحقل {field}: {value}")]
+    InvalidValue { field: &'static str, value: String },
+
+    #[error("عمق الشجرة تجاوز الحد {limit} — يُعامَل كحد لا كعطل (docs/07 T-08)")]
+    DepthExceeded { limit: u16 },
+
+    #[error(transparent)]
+    Canon(#[from] CanonError),
+}

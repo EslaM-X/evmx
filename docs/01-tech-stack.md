@@ -70,8 +70,9 @@ components = ["rustfmt", "clippy"]
 
 | Crate | الإصدار | التاريخ | الدور |
 |---|---|---|---|
-| `insta` | **1.48.0** | 2026-06-11 | snapshot testing لشجرة التنفيذ والـdiff |
-| `wiremock` | **0.6.5** | 2025-08-24 | HTTP mocking لاختبار `evmx-rpc` بدون شبكة |
+| `insta` | **1.48.0** | 2026-06-11 | snapshot testing لشجرة التنفيذ والـdiff — لم يُستخدم بعد |
+| `wiremock` | **0.6.5** | 2025-08-24 | HTTP mocking لاختبار `evmx-rpc` بدون شبكة — لم يُستخدم بعد |
+| `sha2` | **0.10.9** | — | **dev-dependency فقط.** أُضيف في v0.1 لسبب واحد: `canonical_trace_hash` في الـfixtures المجمَّدة أنتجته أدوات PowerShell بـsha256، فمقارنة مخرج Rust به تتطلب نفس الخوارزمية. محرك الإثبات نفسه يستخدم `keccak256` (D-10) عبر `alloy-primitives`، ولا تداخل بين المسارين لأن هذا المسار لا يُنتج proof artifacts |
 
 > الـfixtures المحفوظة (08) هي خط الدفاع الأول؛ `wiremock` لاختبار سلوك الـtransport نفسه (retries, timeouts, malformed body) مش لاختبار المنطق.
 
