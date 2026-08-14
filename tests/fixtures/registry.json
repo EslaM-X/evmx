@@ -9,7 +9,8 @@
     "note":  "content_hash \u064a\u063a\u0637\u064a sources/ \u0641\u0642\u0637 \u2014 \u0627\u0644\u0623\u062f\u0644\u0629 \u0644\u0627 \u0627\u0644\u0648\u0635\u0641. metadata.json \u0648 notes.md \u062a\u0648\u062b\u064a\u0642 \u0628\u0634\u0631\u064a \u064a\u062a\u0637\u0648\u0651\u0631. \u0627\u0644\u0642\u064a\u0627\u0633\u0627\u062a \u0627\u0644\u0645\u0634\u062a\u0642\u0629 \u0641\u064a measurements/derived.json \u0648\u062a\u064f\u0639\u0627\u062f \u0628\u0640fixture-measure.ps1",
     "hash_alg":  "sha256",
     "counts":  {
-                   "detector_known_negative":  3
+                   "detector_known_negative":  3,
+                   "edge_revert":  1
                },
     "fixtures":  [
                      {
@@ -55,6 +56,20 @@
                          "max_call_depth":  7,
                          "content_hash":  "0xe9677a0bafbcffe345103171d37d2696406931d8ea92e092ba93ca6e00029358",
                          "frozen":  true
+                     },
+                     {
+                         "id":  "0004",
+                         "path":  "tx/0004-nested-revert",
+                         "category":  "edge_revert",
+                         "roles":  [
+                                       "edge_revert"
+                                   ],
+                         "tx_hash":  "0x96cf3d8654c616b56707f755157c765d393ff7043c6375dbb3306fa40aaa9aab",
+                         "canonical_trace_hash":  "0xb003117043acd000235922b6a2e2baab22cf5db6d8d7848f40f57311a68c6eec",
+                         "frames":  2,
+                         "max_call_depth":  1,
+                         "content_hash":  "0x43553b49272cb23f983d9aef623dbc1f69b76ed6100fddab1cb3e02092bdfa02",
+                         "frozen":  false
                      }
                  ]
 }

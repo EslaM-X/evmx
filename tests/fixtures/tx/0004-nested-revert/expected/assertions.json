@@ -1,0 +1,73 @@
+{
+  "schema": "2",
+  "fixture": "0004-nested-revert",
+  "milestone_scope": "v0.1 · v0.2",
+  "authored": "بشريًا من قراءة sources/ مباشرة بعد تحقق مستقل. لم يُولَّد من أي أداة EVMX.",
+  "principle": "expected/ يحتوي أحكامًا بشرية فقط. القياسات المشتقة في measurements/derived.json.",
+  "kinds": {
+    "INVARIANT": "يجب أن يصح لأي تنفيذ صحيح ولأي client. فشله = عطل.",
+    "OBSERVED": "صحيح لهذا الالتقاط بهذا الـclient. فشله على client آخر = اكتشاف يستحق التسجيل (RISK-03).",
+    "DEFERRED": "حكم بشري مسجَّل لا يمكن التحقق منه آليًا بعد."
+  },
+  "assertions": [
+    { "id": "A1", "kind": "INVARIANT", "check": "root_from_eq_s1",
+      "statement": "مُرسِل الإطار الجذري يساوي from في المعاملة.",
+      "rationale": "الإطار الجذري هو المعاملة نفسها. يصح للمعاملات الفاشلة كما الناجحة." },
+
+    { "id": "A2", "kind": "INVARIANT", "check": "root_to_eq_s1",
+      "statement": "هدف الإطار الجذري يساوي to في المعاملة.",
+      "rationale": "ربط الـtrace بالمعاملة الصحيحة." },
+
+    { "id": "A3", "kind": "INVARIANT", "check": "root_value_eq_s1",
+      "statement": "قيمة الإطار الجذري تساوي value في المعاملة.",
+      "rationale": "الفشل لا يغيّر ما حاولت المعاملة تحويله." },
+
+    { "id": "A4", "kind": "INVARIANT", "check": "root_input_eq_s1",
+      "statement": "input الإطار الجذري يساوي input المعاملة.",
+      "rationale": "يضمن ألا يُقتطع الـcalldata." },
+
+    { "id": "A5", "kind": "OBSERVED", "check": "root_gasused_eq_receipt",
+      "statement": "gasUsed للجذر يساوي gasUsed في الإيصال رغم فشل المعاملة.",
+      "rationale": "**أهم تأكيد جديد في هذه الـfixture.** المعاملة الفاشلة تستهلك غازًا وتُدرَج في الـblock. لو كان الـparser يعامل الفشل كغياب بيانات لظهر هنا. الثلاث fixtures السابقة كلها ناجحة فلم تختبر هذا المسار." },
+
+    { "id": "A6", "kind": "OBSERVED", "check": "root_gas_eq_s1_gas",
+      "statement": "gas للجذر يساوي حد غاز المعاملة.",
+      "rationale": "سلوك هذا الـclient؛ لا يُبنى عليه منطق." },
+
+    { "id": "A7", "kind": "INVARIANT", "check": "tree_log_count_eq_receipt",
+      "statement": "عدد سجلات الأحداث في الشجرة يساوي عددها في الإيصال (صفر).",
+      "rationale": "المعاملة الفاشلة تُرجَع آثارها، فلا أحداث. التساوي على الصفر يختبر ألا يخترع الـparser أحداثًا ولا يفقدها." },
+
+    { "id": "A8", "kind": "INVARIANT", "check": "nonroot_gas_monotonic",
+      "statement": "لكل عقدة غير جذرية: مجموع gasUsed للأبناء لا يتجاوز gasUsed للعقدة.",
+      "rationale": "الجذر مستثنى — راجع 02 §3." },
+
+    { "id": "A9", "kind": "INVARIANT", "check": "block_consistent",
+      "statement": "رقم الـblock متطابق بين المعاملة والإيصال وملف الوصف.",
+      "rationale": "ثلاثة مصادر مستقلة." },
+
+    { "id": "A10", "kind": "INVARIANT", "check": "receipt_status_is_failure",
+      "statement": "الإيصال يقول status = 0x0، وكل إطار في الشجرة يحمل error.",
+      "rationale": "**عكس التأكيد المقابل في 0001-0003.** هناك يُشترط صفر إطار فاشل؛ هنا يُشترط أن الفشل موجود ومرصود. تأكيد يُختبر في حالة إطلاقه لا صمته.",
+      "value": { "failed_frames": 2, "receipt_status": "0x0" } },
+
+    { "id": "A11", "kind": "INVARIANT", "check": "child_error_string_decodes",
+      "statement": "الإطار الابن يحمل Error(string) قابلًا للفك، ونصّه «Already initialized».",
+      "rationale": "أول فكّ `Error(string)` من حمولة mainnet حقيقية. كل ما سبق كان مدخلات مُصنَّعة.",
+      "value": { "frame": 1, "text": "Already initialized" } },
+
+    { "id": "A12", "kind": "INVARIANT", "check": "root_custom_error_stays_unknown",
+      "statement": "الإطار الجذري يحمل selector غير معروف (0xa118ebb7) بحمولة 260 بايت، ويبقى Unknown بلا تخمين.",
+      "rationale": "خطأ مخصص من عقد حقيقي. القاعدة أن الـselector غير المعروف يُحفَظ ولا يُفسَّر (05 §3، و07 INV-6 بالقياس). التأكيد يثبت أن القاعدة تصمد أمام بيانات حقيقية لا مُصنَّعة.",
+      "value": { "frame": 0, "selector": "0xa118ebb7", "len": 260 } },
+
+    { "id": "A13", "kind": "OBSERVED", "check": "revert_reason_cross_source",
+      "statement": "على الإطار الابن: فكّ EVMX يطابق revertReason الذي أبلغ عنه الـclient. وعلى الإطار الجذري: لا أحد منهما يعطي نصًا.",
+      "rationale": "**تقاطع مصدرين على بيانات حقيقية.** geth يفكّ Error(string) بتنفيذه الخاص، ونحن بتنفيذنا. التطابق يقوّي الثقة في الاثنين معًا ولا يجعل أحدهما مرجعًا للآخر. مصنَّف OBSERVED لأن سلوك الإبلاغ يختلف بين clients: client لا يفكّ سيعطي ClientOnly مكان Agree، وذلك اكتشاف لا عطل.",
+      "value": { "frame_1": "Agree", "frame_0": "Neither" } },
+
+    { "id": "A14", "kind": "DEFERRED", "check": null,
+      "statement": "Panic(uint256) لم يُثبَت على بيانات mainnet، ومسار divergence بين فكّنا والـclient لم يُرصَد.",
+      "rationale": "هذه الـfixture أعطت Error(string) وخطأ مخصصًا، ولم تعطِ Panic. والطرفان اتفقا فلم يظهر اختلاف. **غياب الاختلاف ليس دليلًا على استحالته.** كلا المسارين يبقى مغطّى بمدخلات مُصنَّعة فقط، ويلزم دليل mainnet لكل منهما قبل الاعتماد عليه." }
+  ]
+}

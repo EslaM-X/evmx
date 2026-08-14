@@ -44,7 +44,8 @@ function Flatten {
     [void]$Acc.Add([pscustomobject]@{
         id=$id; parent=$Parent; depth=$Depth; type=$Node.type
         from=$Node.from; to=$Node.to; address=$addr; code_address=$Node.to; selector=$sel
-        gasUsed=$Node.gasUsed; error=$Node.error; revert=$Node.revertReason
+        gasUsed=$Node.gasUsed; error=$Node.error; revertReason=$Node.revertReason
+        output=$(if ($Node.output) { $Node.output } else { '0x' })
         logs=$(if ($Node.logs) { @($Node.logs).Count } else { 0 })
         children=$(if ($Node.calls) { @($Node.calls).Count } else { 0 })
         childGas=$(if ($Node.calls) { ($Node.calls | ForEach-Object { [Convert]::ToInt64($_.gasUsed.Substring(2),16) } | Measure-Object -Sum).Sum } else { 0 })
@@ -52,6 +53,35 @@ function Flatten {
     if ($Node.calls) { foreach ($c in $Node.calls) { Flatten -Node $c -Depth ($Depth+1) -Parent $id -Acc $Acc } }
 }
 
+# فكّ Error(string) من hex — تطبيق مستقل تمامًا عن Rust وعن geth.
+# اتفاق ثلاثة تطبيقات مكتوبة على حدة دليل أقوى من اتفاق اثنين.
+function Get-ErrorString {
+    param([string]$OutputHex)
+    if (-not $OutputHex -or -not $OutputHex.StartsWith('0x')) { return $null }
+    $hex = $OutputHex.Substring(2)
+    if ($hex.Length -lt 8) { return $null }
+    if ($hex.Substring(0,8).ToLowerInvariant() -ne '08c379a0') { return $null }
+    $body = $hex.Substring(8)
+    if ($body.Length -lt 128) { return $null }
+    $offset = [Convert]::ToInt64($body.Substring(0,64), 16)
+    if ($offset % 32 -ne 0) { return $null }
+    $lenStart = [int]($offset * 2)
+    if ($body.Length -lt $lenStart + 64) { return $null }
+    $len = [Convert]::ToInt64($body.Substring($lenStart, 64), 16)
+    $dataStart = $lenStart + 64
+    if ($body.Length -lt $dataStart + ($len * 2)) { return $null }
+    $bytes = New-Object byte[] $len
+    for ($i = 0; $i -lt $len; $i++) {
+        $bytes[$i] = [Convert]::ToByte($body.Substring($dataStart + ($i * 2), 2), 16)
+    }
+    return [System.Text.Encoding]::UTF8.GetString($bytes)
+}
+
+function Get-OutputSelector {
+    param([string]$OutputHex)
+    if (-not $OutputHex -or $OutputHex.Length -lt 10) { return $null }
+    return $OutputHex.Substring(0,10).ToLowerInvariant()
+}
 $dirs = Get-ChildItem $Root -Directory | Sort-Object Name
 if ($Fixture) { $dirs = $dirs | Where-Object { $_.Name -like "*$Fixture*" } }
 $totalFail = 0; $totalUnknown = 0
@@ -107,7 +137,7 @@ foreach ($d in $dirs) {
                     $res = $(if ($ok) { 'PASS' } else { 'FAIL' }); $detail = $s1.blockNumber
                 }
                 'no_frame_error' {
-                    $bad = @($frames | Where-Object { $_.error -or $_.revert })
+                    $bad = @($frames | Where-Object { $_.error -or $_.revertReason })
                     $res = $(if ($bad.Count -eq 0 -and $s2.status -ceq '0x1') { 'PASS' } else { 'FAIL' })
                     $detail = "status=$($s2.status) إطارات فاشلة=$($bad.Count)"
                 }
@@ -142,7 +172,36 @@ foreach ($d in $dirs) {
                     $res = $(if ($ok) { 'PASS' } else { 'FAIL' })
                     $detail = "أبناء={0:N0} جذر={1:N0} فارق={2:N0}" -f $rootChildGas, $rootGas, ($rootChildGas - $rootGas)
                 }
-                'callback_counts' {
+                'receipt_status_is_failure' {
+                    $failed = @($frames | Where-Object { $_.error })
+                    $ok = ($s2.status -ceq $a.value.receipt_status) -and ($failed.Count -eq $a.value.failed_frames)
+                    $res = $(if ($ok) { 'PASS' } else { 'FAIL' })
+                    $detail = "status=$($s2.status) إطارات فاشلة=$($failed.Count)/$($a.value.failed_frames)"
+                }
+                'child_error_string_decodes' {
+                    $f = $frames[$a.value.frame]
+                    $text = Get-ErrorString -OutputHex $f.output
+                    $res = $(if ($text -ceq $a.value.text) { 'PASS' } else { 'FAIL' })
+                    $detail = "مفكوك='$text' متوقَّع='$($a.value.text)'"
+                }
+                'root_custom_error_stays_unknown' {
+                    $f = $frames[$a.value.frame]
+                    $sel = Get-OutputSelector -OutputHex $f.output
+                    $len = [int](($f.output.Length - 2) / 2)
+                    $notError = ($null -eq (Get-ErrorString -OutputHex $f.output))
+                    $ok = ($sel -ceq $a.value.selector) -and ($len -eq $a.value.len) -and $notError
+                    $res = $(if ($ok) { 'PASS' } else { 'FAIL' })
+                    $detail = "selector=$sel len=$len ليس Error(string)=$notError"
+                }
+                'revert_reason_cross_source' {
+                    $f1 = $frames[1]; $f0 = $frames[0]
+                    $ours1 = Get-ErrorString -OutputHex $f1.output
+                    $ours0 = Get-ErrorString -OutputHex $f0.output
+                    $agree1 = ($null -ne $ours1) -and ($ours1 -ceq $f1.revertReason)
+                    $neither0 = ($null -eq $ours0) -and (-not $f0.revertReason)
+                    $res = $(if ($agree1 -and $neither0) { 'PASS' } else { 'FAIL' })
+                    $detail = "الابن: فكّنا='$ours1' client='$($f1.revertReason)' اتفاق=$agree1 · الجذر: صمت الطرفين=$neither0"
+                }                'callback_counts' {
                     $r2 = 0; $cb = 0
                     foreach ($f in $frames) {
                         $p = $f.parent

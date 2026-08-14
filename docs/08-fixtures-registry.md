@@ -74,7 +74,11 @@ tests/fixtures/tx/0007-classic-reentrancy/
   "category": "detector_known_positive",   // الدور الأساسي = roles[0]، للتوافق فقط
   "roles": ["detector_known_positive", "edge_delegatecall"],
   // detector_known_positive | detector_known_negative | edge_guarded | edge_staticcall
-  // | edge_delegatecall | edge_size | malformed | canon | proof_valid | proof_tampered
+  // | edge_delegatecall | edge_size | edge_revert | malformed | canon | proof_valid | proof_tampered
+  //
+  // edge_revert أُضيف مع fixture 0004: معاملة mainnet فاشلة بإطار متداخل فاشل.
+  // الأدوار البنيوية (edge_*) لا تستلزم دور detector: fixture قد تُلتقَط لتغطية
+  // مسار تنفيذ دون أن يكون لها حكم detector مُقيَّم.
 
   // **البادئة `detector_` مقصودة.** `detector_known_negative` وحدها كانت تُقرأ لاحقًا كأنها
   // «ثبت أن هذه المعاملة ليست ثغرة» — وهو ادعاء أوسع بكثير من الدليل.
