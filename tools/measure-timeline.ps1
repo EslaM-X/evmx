@@ -164,6 +164,12 @@ foreach ($n in $names) {
     $pending = $null
     $writers = @{}
     $events  = New-Object System.Collections.ArrayList
+    # CREATE/CREATE2 ترفع العمق مثل النداء، والمنهج هنا **لا يعالجها**:
+    # المستدعى لا يُقرأ من المكدس بل يُشتق من العنوان والنونس. وجودها يجعل
+    # مكدس الإطارات ينزلق فتُنسب العمليات إلى العنوان الخطأ بصمت.
+    # صفر حالة في أدلتنا الأربع، فالمسار **غير مُختبَر في حالة إطلاقه**.
+    # يُعدّ ويُعلَن، ولا يُخمَّن.
+    $creates = 0
 
     foreach ($s in $steps) {
         while ($frames.Count -gt $s.depth) { $frames.RemoveAt($frames.Count - 1) }
@@ -189,6 +195,7 @@ foreach ($n in $names) {
             'SLOAD' {
                 [void]$events.Add(@('SLOAD', $cur[0], (Get-Slot $s.stack[-1])))
             }
+            { $_ -in 'CREATE', 'CREATE2' } { $creates++ }
         }
     }
 
@@ -200,6 +207,9 @@ foreach ($n in $names) {
     $only6 = @($recon | Where-Object { $postStorage -notcontains $_ })
 
     Emit "$n"
+    if ($creates -gt 0) {
+        Emit ("    ** {0} عملية CREATE — المنهج لا يعالجها، وإعادة البناء أدناه **غير موثوقة** **" -f $creates)
+    }
     Emit ("    حسابات كتبت storage — من S6 : {0}" -f $recon.Count)
     Emit ("    حسابات لها storage في post   : {0}" -f $postStorage.Count)
     if ($only6.Count) {
