@@ -22,7 +22,7 @@
                      "tool":  "evmx fixture-capture",
                      "canon_impl":  "tools/lib/canon-json.ps1"
                  },
-    "frozen":  false,
+    "frozen":  true,
     "expected_written":  true,
     "roles":  [
                   "edge_revert"

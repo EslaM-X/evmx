@@ -69,7 +69,7 @@
                          "frames":  2,
                          "max_call_depth":  1,
                          "content_hash":  "0x43553b49272cb23f983d9aef623dbc1f69b76ed6100fddab1cb3e02092bdfa02",
-                         "frozen":  false
+                         "frozen":  true
                      }
                  ]
 }
