@@ -24,7 +24,11 @@ param(
     # دليل البناء. يُترك فارغًا ليُشتق من %TEMP%، ويُمرَّر صراحةً على الأجهزة
     # التي تحجب سياسة Application Control التنفيذ من مسارات بعينها — قيد
     # مسجَّل في PROJECT_MAP تحت «قيد بيئة».
-    [string]$TargetDir
+    [string]$TargetDir,
+    # يمسح دليل البناء كاملًا. لا يعمل على أجهزة تحجب فيها سياسة Application
+    # Control تنفيذ سكربتات البناء الجديدة — الوضع الافتراضي أدناه يتجنّب ذلك
+    # ويحتفظ بما يمكن إثباته فعلًا.
+    [switch]$FreshTargetDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,12 +47,23 @@ function Invoke-Native {
     #>
     # ‏$Args اسم متغير تلقائي في PowerShell؛ استعماله كمعامل يبتلع الوسائط
     # بصمت وينفّذ الأمر بلا شيء. الاسم هنا $Arguments لهذا السبب وحده.
-    param([string]$File, [string[]]$Arguments)
+    param([string]$File, [string[]]$Arguments, [int]$Retries = 3)
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & $File @Arguments 2>&1 | ForEach-Object { "$_" }
-        [pscustomobject]@{ Output = @($out); ExitCode = $LASTEXITCODE }
+        $attempt = 0
+        do {
+            $attempt++
+            $out  = & $File @Arguments 2>&1 | ForEach-Object { "$_" }
+            $code = $LASTEXITCODE
+            # سياسة Application Control على جهاز التطوير تحجب تنفيذ ملف جديد
+            # المحتوى (`os error 4551`) — ويشمل ذلك سكربتات البناء التي
+            # يشغّلها cargo، لا ثنائيات الاختبار وحدها. الحجب عارض: إعادة
+            # التشغيل تمر. عدد المحاولات يُعاد مع النتيجة **ويُسجَّل**، لأن
+            # تشغيلًا مُعادًا بلا ذكره يجعل الأخضر يبدو أنظف مما جرى.
+            $blocked = @($out | Where-Object { $_ -cmatch 'os error 4551' }).Count -gt 0
+        } while ($blocked -and $attempt -lt $Retries)
+        [pscustomobject]@{ Output = @($out); ExitCode = $code; Attempts = $attempt }
     } finally { $ErrorActionPreference = $prev }
 }
 
@@ -93,8 +108,23 @@ try {
     # ── 2. دليل بناء جديد، يُتحقق أنه لم يكن موجودًا ────────────────────
     $target = if ($TargetDir) { $TargetDir } else { Join-Path $env:TEMP "evmx-evidence-$short" }
     $existedBefore = Test-Path $target
-    if ($existedBefore) { Remove-Item -Recurse -Force $target }
     $env:CARGO_TARGET_DIR = $target
+
+    if ($FreshTargetDir) {
+        if ($existedBefore) { Remove-Item -Recurse -Force $target }
+        $rebuildScope = 'الدليل كله — بما فيه اعتماديات الطرف الثالث'
+    } else {
+        # **ما يُعاد بناؤه من المصدر: crates المشروع وحدها.**
+        #
+        # مسح الدليل كاملًا يجبر cargo على إعادة ترجمة سكربتات بناء الطرف
+        # الثالث وتشغيلها، وسياسة Application Control على هذا الجهاز تحجب
+        # تنفيذ ملف جديد المحتوى فيفشل البناء مهما تكررت المحاولة (قيد
+        # مسجَّل في PROJECT_MAP). المسح الجزئي يعطي ما يهم فعلًا — إعادة بناء
+        # شفرتنا من مصدرها — ويترك الطرف الثالث من الكاش، وهو مثبَّت بـ
+        # Cargo.lock الداخل في بصمة المصدر أصلًا.
+        $clean = Invoke-Native -File 'cargo' -Arguments @('clean', '-p', 'evmx-core', '-p', 'evmx-trace', '-p', 'evmx-state')
+        $rebuildScope = "crates المشروع فقط (cargo clean -p ×3، رمز الخروج $($clean.ExitCode))"
+    }
 
     $log = New-Object System.Text.StringBuilder
     function Add-Section {
@@ -116,14 +146,10 @@ try {
     # (`os error 4551`)، ويتكرر الحجب مع كل بناء يغيّر بايتات الملف. الحجب
     # عارض: إعادة التشغيل تمر. تُعاد المحاولة هنا **ويُسجَّل عددها** — تشغيل
     # مُعاد بلا ذكر يجعل الأخضر يبدو أنظف مما جرى فعلًا.
-    $attempts = 0
-    do {
-        $attempts++
-        $test = Invoke-Native -File 'cargo' -Arguments @('test', '--workspace')
-        $blocked = @($test.Output | Where-Object { $_ -cmatch 'os error 4551' }).Count -gt 0
-    } while ($blocked -and $attempts -lt 4)
-    $testOut = $test.Output
-    $testOk  = $test.ExitCode -eq 0
+    $test = Invoke-Native -File 'cargo' -Arguments @('test', '--workspace')
+    $attempts = $test.Attempts
+    $testOut  = $test.Output
+    $testOk   = $test.ExitCode -eq 0
     Write-Utf8 (Join-Path $OutDir 'tests-full.txt') (($testOut -join "`n") + "`n")
 
     $passed = 0
@@ -150,7 +176,8 @@ try {
     $report += ''
     $report += '## دليل البناء'
     $report += "المسار                  : $target"
-    $report += "كان موجودًا قبل التشغيل؟ : $(if ($existedBefore) { 'نعم — حُذف ثم أُعيد إنشاؤه' } else { 'لا' })"
+    $report += "كان موجودًا قبل التشغيل؟ : $(if ($existedBefore) { 'نعم' } else { 'لا' })"
+    $report += "أُعيد بناؤه من المصدر    : $rebuildScope"
     $report += ''
     $report += '## بصمة شجرة المصدر'
     $report += "قبل البناء              : $($before.Digest)"
@@ -162,7 +189,14 @@ try {
     $report += "fmt --check             : $(if ($fmtOk) { 'نظيف' } else { 'فشل' })"
     $report += "clippy -D warnings      : $(if ($clippyOk) { 'نظيف' } else { 'فشل' })"
     $report += "cargo test --workspace  : $(if ($testOk) { 'نجح' } else { 'فشل' })  ·  $passed اختبارًا مارًّا  ·  $failed سطر فشل"
-    $report += "محاولات التشغيل         : $attempts$(if ($attempts -gt 1) { '  (إعادة بسبب حجب Application Control — os error 4551)' })"
+    $report += "محاولات: fmt $($fmt.Attempts) · clippy $($clippy.Attempts) · test $attempts$(if (($fmt.Attempts + $clippy.Attempts + $attempts) -gt 3) { '   (إعادة بسبب حجب Application Control — os error 4551)' })"
+    $report += ''
+    $report += '## ما يثبته هذا التقرير — وما لا يثبته'
+    $report += ''
+    $report += 'يثبت  : أن شجرة المصدر لم تتغيّر أثناء البناء (البصمتان)، وأن الثنائيات'
+    $report += '        أدناه هي التي نُفِّذت فعلًا، وأن شفرة المشروع أُعيد بناؤها من مصدرها.'
+    $report += 'لا يثبت: أن هذا المصدر يصف السلسلة وصفًا صحيحًا. تلك أدلة صحة مستقلة،'
+    $report += '        وهي خارج v0.3-a ومحجوبة على OQ-01.'
     $report += ''
     $report += '## هاش كل ثنائي اختبار أُنتج'
     $report += ''
@@ -173,6 +207,8 @@ try {
     $report += $before.Lines
 
     Write-Utf8 (Join-Path $OutDir 'build-evidence.txt') (($report -join "`n") + "`n")
+    # سجل البوابات الخام كان يُبنى في $log ولا يُكتب — عيب في الأداة نفسها.
+    Write-Utf8 (Join-Path $OutDir 'gates-raw.txt') $log.ToString()
 
     $ok = $fmtOk -and $clippyOk -and $testOk -and ($dirty -eq 0) -and ($before.Digest -eq $after.Digest)
     Write-Host ''
