@@ -47,7 +47,7 @@ function Invoke-Native {
     #>
     # ‏$Args اسم متغير تلقائي في PowerShell؛ استعماله كمعامل يبتلع الوسائط
     # بصمت وينفّذ الأمر بلا شيء. الاسم هنا $Arguments لهذا السبب وحده.
-    param([string]$File, [string[]]$Arguments, [int]$Retries = 3)
+    param([string]$File, [string[]]$Arguments, [int]$Retries = 5)
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
@@ -63,7 +63,7 @@ function Invoke-Native {
             # تشغيلًا مُعادًا بلا ذكره يجعل الأخضر يبدو أنظف مما جرى.
             $blocked = @($out | Where-Object { $_ -cmatch 'os error 4551' }).Count -gt 0
         } while ($blocked -and $attempt -lt $Retries)
-        [pscustomobject]@{ Output = @($out); ExitCode = $code; Attempts = $attempt }
+        [pscustomobject]@{ Output = @($out); ExitCode = $code; Attempts = $attempt; Blocked = $blocked }
     } finally { $ErrorActionPreference = $prev }
 }
 
@@ -192,7 +192,12 @@ try {
     $report += '## البوابات'
     $report += "fmt --check             : $(if ($fmtOk) { 'نظيف' } else { 'فشل' })"
     $report += "clippy -D warnings      : $(if ($clippyOk) { 'نظيف' } else { 'فشل' })"
-    $report += "cargo test --workspace  : $(if ($testOk) { 'نجح' } else { 'فشل' })  ·  $passed اختبارًا مارًّا  ·  $failed سطر فشل"
+    # **فشل البوابة ≠ تعذُّر تشغيلها.** الخلط بينهما هو خطأ «معاملة المجهول
+    # كنفي» الذي وقعنا فيه في فحص البلوكات (08 ملاحظة المنهج). الحجب يُسمّى.
+    $testState = if ($test.Blocked) { 'محجوب بسياسة المضيف — لم يكتمل التشغيل' }
+                 elseif ($testOk)   { 'نجح' }
+                 else               { 'فشل' }
+    $report += "cargo test --workspace  : $testState  ·  $passed اختبارًا مارًّا  ·  $failed سطر فشل"
     $report += "محاولات: fmt $($fmt.Attempts) · clippy $($clippy.Attempts) · test $attempts$(if (($fmt.Attempts + $clippy.Attempts + $attempts) -gt 3) { '   (إعادة بسبب حجب Application Control — os error 4551)' })"
     $report += ''
     $report += '## ما يثبته هذا التقرير — وما لا يثبته'
@@ -214,9 +219,20 @@ try {
     # سجل البوابات الخام كان يُبنى في $log ولا يُكتب — عيب في الأداة نفسها.
     Write-Utf8 (Join-Path $OutDir 'gates-raw.txt') $log.ToString()
 
+    $blockedAny = $fmt.Blocked -or $clippy.Blocked -or $test.Blocked
     $ok = $fmtOk -and $clippyOk -and $testOk -and ($dirty -eq 0) -and ($before.Digest -eq $after.Digest)
     Write-Host ''
     Write-Host "الاختبارات المارّة: $passed  ·  أسطر الفشل: $failed"
     Write-Host "ثنائيات مبنية    : $($bins.Count)"
-    if ($ok) { Write-Host 'BUILD EVIDENCE OK' } else { Write-Host 'BUILD EVIDENCE INCOMPLETE'; exit 1 }
+    if ($ok) {
+        Write-Host 'BUILD EVIDENCE OK'
+    } elseif ($blockedAny) {
+        # رمز خروج مستقل: البوابة لم تُشغَّل، ولم تفشل. الخلط بينهما يجعل
+        # تقرير أدلة يشهد بما لم يجرِ.
+        Write-Host 'BUILD EVIDENCE BLOCKED — سياسة المضيف منعت الإكمال، أعد التشغيل'
+        exit 2
+    } else {
+        Write-Host 'BUILD EVIDENCE INCOMPLETE'
+        exit 1
+    }
 } finally { Pop-Location }
