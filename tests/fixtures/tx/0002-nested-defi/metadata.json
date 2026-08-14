@@ -1,0 +1,25 @@
+{
+    "schema":  "1",
+    "name":  "nested-defi",
+    "id":  "0002",
+    "category":  "detector_known_negative",
+    "roles":  [
+                  "detector_known_negative",
+                  "edge_delegatecall"
+              ],
+    "chain_id":  "0x1",
+    "network":  "mainnet",
+    "block":  "0x188e4e9",
+    "tx_hash":  "0xe43f2f36a3bb1cb454b7d8fa108f30ffba64ad8567155ad7fa1a02c4f7c6472e",
+    "captured":  {
+                     "source_host":  "docs-demo.quiknode.pro",
+                     "provider_fingerprint":  "0x7556afed379fdef5fb4194c7a720f5c7d17ab8b158ec06856231e1f54f2e8b56",
+                     "source_note":  "smoke-test endpoint \u2014 \u0644\u064a\u0633 \u0645\u0632\u0648\u0651\u062f\u064b\u0627 \u0645\u0639\u062a\u0645\u062f\u064b\u0627",
+                     "tool":  "evmx fixture-capture",
+                     "canon_impl":  "tools/lib/canon-json.ps1"
+                 },
+    "frozen":  true,
+    "expected_written":  true,
+    "layout_note":  "sources/ \u0627\u0644\u0623\u062f\u0644\u0629 \u0627\u0644\u062e\u0627\u0645 (\u062a\u062f\u062e\u0644 content_hash) \u00b7 measurements/derived.json \u0642\u064a\u0627\u0633\u0627\u062a \u0645\u0634\u062a\u0642\u0629 \u062a\u064f\u0639\u0627\u062f \u0628\u0627\u0644\u0623\u062f\u0648\u0627\u062a \u00b7 expected/assertions.json \u0623\u062d\u0643\u0627\u0645 \u0628\u0634\u0631\u064a\u0629 \u00b7 \u0647\u0630\u0627 \u0627\u0644\u0645\u0644\u0641 \u0647\u0648\u064a\u0629 \u0648\u0648\u0635\u0641. \u0644\u0627 \u0642\u064a\u0627\u0633\u0627\u062a \u0647\u0646\u0627.",
+    "detector_known_negative_reason":  "\u0646\u0645\u0637 callback \u0645\u0648\u062c\u0648\u062f (\u0639\u0648\u062f\u0629 \u0625\u0644\u0649 \u0639\u0646\u0648\u0627\u0646 \u0633\u0644\u0641 \u0628\u0640selector \u0645\u062e\u062a\u0644\u0641). R2 \u063a\u064a\u0631 \u0645\u062a\u062d\u0642\u0642 \u0639\u0644\u0649 \u0627\u0644\u0623\u062f\u0644\u0629 \u0627\u0644\u0645\u0644\u062a\u0642\u064e\u0637\u0629\u061b R4-R6 \u0644\u0645 \u062a\u064f\u0642\u064a\u064e\u0651\u0645 \u0644\u063a\u064a\u0627\u0628 \u0645\u0646\u062a\u0650\u062c AccessTimeline. \u0631\u0627\u062c\u0639 notes.md."
+}

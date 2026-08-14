@@ -1,0 +1,43 @@
+﻿
+EVMX — RPC provider capability check
+provider : alchemy-public
+endpoint host : eth-mainnet.g.alchemy.com
+ملاحظة   : الـURL لا يُكتب في أي ملف مخرجات — المضيف فقط.
+
+P1 — Basic JSON-RPC
+    eth_chainId              → 0x1  (1085 ms)
+    eth_blockNumber          → 0x188e447 (25748551)
+    eth_getBlockByNumber     → 0x188e3c7، 880 معاملة
+    eth_getTransactionByHash → 0xbff2065b9c33748287d5db4a0f7ce840b4ae647520a34a1b2bb2c5c779fb968e
+    eth_getTransactionReceipt → status 0x1، gasUsed 0xa7b9c
+  P1_basic_rpc             PASS
+
+P2 — debug_traceTransaction (callTracer)
+  P2_callTracer            INCONCLUSIVE  — HTTP 401 — auth/plan؛ القدرة غير محسومة
+
+P3 — Trace determinism (نفس المعاملة مرتين)
+  P3_trace_determinism     SKIPPED  — P2 لم ينجح
+
+P4 — prestateTracer (diffMode)
+  P4_prestate_diff         INCONCLUSIVE  — HTTP 401 — auth/plan؛ القدرة غير محسومة
+
+P5 — Historical State Capability (عند block تاريخي مُحدَّد)
+    حساب الاختبار : 0x3e46c3bdd275dadce32fd56fde2cd3735875ac01
+    nonce @ 0x13c9906 = 899   →   nonce @ 0x13c9907 = 901
+    eth_getCode=OK  |  eth_getStorageAt=OK  |  eth_getBalance=OK
+  P5_historical_state      PASS  — حالة تاريخية مُثبَتة عند block 0x13c9907 (عمق 5000000، nonce متمايز). ليست ادعاءً بتغطية كل التاريخ
+
+P6 — structLogs (CAPABILITY / MEASUREMENT — غير مُلزِم)
+  P6_structLogs            SKIPPED  — -SkipStructLogs
+
+════════════════════════════════════════════════════════════
+  DECISION: INCONCLUSIVE
+  غير محسوم: P2_callTracer, P4_prestate_diff, P3_trace_determinism. أعد التشغيل — الغموض لا يُحسم تلقائيًا.
+════════════════════════════════════════════════════════════
+
+صف جاهز للصق في docs/provider-eval.md:
+| alchemy-public | PASS | INCONC | INCONC | PASS | SKIP | SKIP | — | — | **INCONCLUSIVE** |
+
+لتشغيل المرشّح التالي بنفس الشروط بالضبط:
+  -TxHash 0xbff2065b9c33748287d5db4a0f7ce840b4ae647520a34a1b2bb2c5c779fb968e -ArchiveBlock 0x13c9907 -HistoryDepth 128 -SampleTx 1
+

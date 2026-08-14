@@ -1,0 +1,24 @@
+EVMX is dual-licensed under either of
+
+  * Apache License, Version 2.0  ......  see LICENSE-APACHE
+  * MIT License                  ......  see LICENSE-MIT
+
+at your option.
+
+This is the standard dual-license used across the Rust and Ethereum tooling
+ecosystems (rustc, tokio, alloy, reth). It is deliberate:
+
+  - MIT keeps integration friction near zero for anyone embedding EVMX.
+  - Apache-2.0 carries an explicit patent grant, which organizations and
+    foundations generally require before adopting a security tool.
+
+Offering both means a downstream user never has to choose between the two.
+
+CONTRIBUTIONS
+-------------
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this work by you, as defined in the Apache-2.0
+license, shall be dual-licensed as above, without any additional terms or
+conditions.
+
+SPDX-License-Identifier: MIT OR Apache-2.0

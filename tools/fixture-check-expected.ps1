@@ -1,0 +1,173 @@
+﻿<#
+.SYNOPSIS
+  تقييم expected/assertions.json لكل fixture — offline بالكامل.
+
+.DESCRIPTION
+  الفصل المقصود: `expected/` كُتب بشريًا، وهذا الملف يقيّمه.
+  المؤلِّف والمدقِّق ليسا نفس الشيء، ولا يُشتق أحدهما من الآخر.
+
+  لا شبكة. تحقّق:
+      Select-String -Path fixture-check-expected.ps1 -Pattern 'Net.Http|Invoke-WebRequest'
+
+  النتائج: PASS / FAIL / DEFERRED / UNKNOWN_CHECK.
+  `UNKNOWN_CHECK` ليس نجاحًا — تأكيد بلا مدقِّق هو تأكيد غير مُختبَر، ويُحسب فشلًا للبوابة.
+#>
+
+[CmdletBinding()]
+param(
+    [string]$Root = ".\tests\fixtures\tx",
+    [string]$Fixture
+)
+
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'lib\canon-json.ps1')
+
+function Read-Src {
+    param([string]$Dir, [string]$Name)
+    $p = Join-Path $Dir $Name
+    if ($Name.EndsWith('.gz')) {
+        $fs = [System.IO.File]::OpenRead($p)
+        $gz = New-Object System.IO.Compression.GZipStream($fs, [System.IO.Compression.CompressionMode]::Decompress)
+        $ms = New-Object System.IO.MemoryStream; $gz.CopyTo($ms); $gz.Close(); $fs.Close()
+        $b = $ms.ToArray(); $ms.Dispose(); return [System.Text.Encoding]::UTF8.GetString($b)
+    }
+    return [System.IO.File]::ReadAllText($p, [System.Text.Encoding]::UTF8)
+}
+
+function Flatten {
+    param($Node, [int]$Depth, [int]$Parent, $Acc)
+    $addr = $Node.to
+    if ($Node.type -eq 'DELEGATECALL' -or $Node.type -eq 'CALLCODE') { $addr = $Node.from }
+    $sel = $null
+    if ($Node.input -and $Node.input.Length -ge 10) { $sel = $Node.input.Substring(0,10).ToLowerInvariant() }
+    $id = $Acc.Count
+    [void]$Acc.Add([pscustomobject]@{
+        id=$id; parent=$Parent; depth=$Depth; type=$Node.type
+        from=$Node.from; to=$Node.to; address=$addr; code_address=$Node.to; selector=$sel
+        gasUsed=$Node.gasUsed; error=$Node.error; revert=$Node.revertReason
+        logs=$(if ($Node.logs) { @($Node.logs).Count } else { 0 })
+        children=$(if ($Node.calls) { @($Node.calls).Count } else { 0 })
+        childGas=$(if ($Node.calls) { ($Node.calls | ForEach-Object { [Convert]::ToInt64($_.gasUsed.Substring(2),16) } | Measure-Object -Sum).Sum } else { 0 })
+    })
+    if ($Node.calls) { foreach ($c in $Node.calls) { Flatten -Node $c -Depth ($Depth+1) -Parent $id -Acc $Acc } }
+}
+
+$dirs = Get-ChildItem $Root -Directory | Sort-Object Name
+if ($Fixture) { $dirs = $dirs | Where-Object { $_.Name -like "*$Fixture*" } }
+$totalFail = 0; $totalUnknown = 0
+
+foreach ($d in $dirs) {
+    $expPath = Join-Path $d.FullName "expected\assertions.json"
+    if (-not (Test-Path $expPath)) { continue }
+    $srcDir = Join-Path $d.FullName "sources"
+    $exp  = Read-JsonFile -Path $expPath
+    $meta = Read-JsonFile -Path (Join-Path $d.FullName "metadata.json")
+
+    $s1t = Read-Src -Dir $srcDir -Name 'S1.raw'
+    $s2t = Read-Src -Dir $srcDir -Name 'S2.raw'
+    $s4t = Read-Src -Dir $srcDir -Name 'S4.raw'
+    $s1 = $s1t | ConvertFrom-Json
+    $s2 = $s2t | ConvertFrom-Json
+    $s4 = $s4t | ConvertFrom-Json
+
+    $frames = New-Object 'System.Collections.Generic.List[object]'
+    Flatten -Node $s4 -Depth 0 -Parent -1 -Acc $frames
+    $maxDepth = ($frames | Measure-Object -Property depth -Maximum).Maximum
+    $rootGas = [Convert]::ToInt64($s4.gasUsed.Substring(2),16)
+    $rootChildGas = $frames[0].childGas
+
+    Write-Host ""
+    Write-Host ("─" * 74) -ForegroundColor DarkCyan
+    Write-Host "  CHECK EXPECTED — $($d.Name)   [$($exp.assertions.Count) تأكيد]" -ForegroundColor Cyan
+    Write-Host ("─" * 74) -ForegroundColor DarkCyan
+
+    foreach ($a in $exp.assertions) {
+        $res = 'UNKNOWN_CHECK'; $detail = ''
+        if ($null -eq $a.check) { $res = 'DEFERRED'; $detail = 'يُفعَّل في milestone لاحق' }
+        else {
+            switch ($a.check) {
+                'root_from_eq_s1'           { $res = $(if ($s4.from -ceq $s1.from) { 'PASS' } else { 'FAIL' }); $detail = $s4.from }
+                'root_to_eq_s1'             { $res = $(if ($s4.to -ceq $s1.to) { 'PASS' } else { 'FAIL' }); $detail = $s4.to }
+                'root_value_eq_s1'          { $res = $(if ($s4.value -ceq $s1.value) { 'PASS' } else { 'FAIL' }); $detail = "value=$($s1.value)" }
+                'root_input_eq_s1'          { $res = $(if ($s4.input -ceq $s1.input) { 'PASS' } else { 'FAIL' }); $detail = "$(($s1.input.Length-2)/2) بايت" }
+                'root_gasused_eq_receipt'   { $res = $(if ($s4.gasUsed -ceq $s2.gasUsed) { 'PASS' } else { 'FAIL' }); $detail = $s2.gasUsed }
+                'root_gas_eq_s1_gas'        { $res = $(if ($s4.gas -ceq $s1.gas) { 'PASS' } else { 'FAIL' }); $detail = $s1.gas }
+                'tree_log_count_eq_receipt' {
+                    $tl = ($frames | Measure-Object -Property logs -Sum).Sum
+                    $rl = @($s2.logs).Count
+                    $res = $(if ($tl -eq $rl) { 'PASS' } else { 'FAIL' }); $detail = "شجرة=$tl إيصال=$rl"
+                }
+                'nonroot_gas_monotonic' {
+                    $bad = @($frames | Where-Object { $_.id -ne 0 -and $_.children -gt 0 -and $_.childGas -gt [Convert]::ToInt64($_.gasUsed.Substring(2),16) })
+                    $res = $(if ($bad.Count -eq 0) { 'PASS' } else { 'FAIL' })
+                    $detail = "عقد غير جذرية مفحوصة=$(@($frames | Where-Object { $_.id -ne 0 -and $_.children -gt 0 }).Count) انتهاكات=$($bad.Count)"
+                }
+                'block_consistent' {
+                    $ok = ($s1.blockNumber -ceq $s2.blockNumber) -and ($s1.blockNumber -ceq $meta.block)
+                    $res = $(if ($ok) { 'PASS' } else { 'FAIL' }); $detail = $s1.blockNumber
+                }
+                'no_frame_error' {
+                    $bad = @($frames | Where-Object { $_.error -or $_.revert })
+                    $res = $(if ($bad.Count -eq 0 -and $s2.status -ceq '0x1') { 'PASS' } else { 'FAIL' })
+                    $detail = "status=$($s2.status) إطارات فاشلة=$($bad.Count)"
+                }
+                'null_in_s2_preserved' {
+                    $hasNull = $s2t.Contains('null')
+                    $canonOk = $false
+                    try { $c = (ConvertTo-Canon -Text $s2t -MaxDepth 2048).canon; $canonOk = $c.Contains('null') } catch { $canonOk = $false }
+                    $res = $(if ($hasNull -and $canonOk) { 'PASS' } else { 'FAIL' })
+                    $detail = "null في S2=$hasNull محفوظ بعد canon=$canonOk"
+                }
+                'delegatecall_address_differs' {
+                    $dl = @($frames | Where-Object { $_.type -eq 'DELEGATECALL' -or $_.type -eq 'CALLCODE' })
+                    $bad = @($dl | Where-Object { $_.address -ceq $_.code_address })
+                    $expected = $a.value.delegatecall_frames
+                    $res = $(if ($dl.Count -eq $expected -and $bad.Count -eq 0) { 'PASS' } else { 'FAIL' })
+                    $detail = "عدد=$($dl.Count) متوقع=$expected متطابقة-العنوان=$($bad.Count)"
+                }
+                'staticcall_distinct' {
+                    $sc = @($frames | Where-Object { $_.type -eq 'STATICCALL' })
+                    $res = $(if ($sc.Count -eq $a.value.staticcall_frames) { 'PASS' } else { 'FAIL' })
+                    $detail = "عدد=$($sc.Count) متوقع=$($a.value.staticcall_frames)"
+                }
+                'no_delegatecall' {
+                    $dl = @($frames | Where-Object { $_.type -eq 'DELEGATECALL' -or $_.type -eq 'CALLCODE' })
+                    $diff = @($frames | Where-Object { $_.address -cne $_.code_address })
+                    $res = $(if ($dl.Count -eq 0 -and $diff.Count -eq 0) { 'PASS' } else { 'FAIL' })
+                    $detail = "delegatecall=$($dl.Count) عناوين مختلفة=$($diff.Count)"
+                }
+
+                'root_children_gas_excess' {
+                    $ok = ($rootChildGas -eq $a.value.children_sum) -and ($rootGas -eq $a.value.root_gas_used) -and (($rootChildGas - $rootGas) -eq $a.value.excess)
+                    $res = $(if ($ok) { 'PASS' } else { 'FAIL' })
+                    $detail = "أبناء={0:N0} جذر={1:N0} فارق={2:N0}" -f $rootChildGas, $rootGas, ($rootChildGas - $rootGas)
+                }
+                'callback_counts' {
+                    $r2 = 0; $cb = 0
+                    foreach ($f in $frames) {
+                        $p = $f.parent
+                        while ($p -ge 0) {
+                            $anc = $frames[$p]
+                            if ($anc.address -ceq $f.address -and $anc.code_address -ceq $f.code_address) {
+                                if ($anc.selector -ceq $f.selector) { $r2++ } else { $cb++ }
+                            }
+                            $p = $anc.parent
+                        }
+                    }
+                    $ok = ($r2 -eq $a.value.r2_matches) -and ($cb -eq $a.value.callback_pairs)
+                    $res = $(if ($ok) { 'PASS' } else { 'FAIL' })
+                    $detail = "R2=$r2/$($a.value.r2_matches) callbacks=$cb/$($a.value.callback_pairs)"
+                }
+            }
+        }
+        if ($res -eq 'FAIL') { $totalFail++ }
+        if ($res -eq 'UNKNOWN_CHECK') { $totalUnknown++ }
+        $col = switch ($res) { 'PASS' { 'Green' } 'FAIL' { 'Red' } 'DEFERRED' { 'DarkGray' } default { 'Yellow' } }
+        Write-Host ("  {0,-4} {1,-9} {2,-14} {3}" -f $a.id, $a.kind, $res, $detail) -ForegroundColor $col
+    }
+}
+
+Write-Host ""
+if ($totalFail -eq 0 -and $totalUnknown -eq 0) { Write-Host "  كل التأكيدات القابلة للتقييم مرّت. لا verdict أمني صدر." -ForegroundColor Green }
+else { Write-Host "  فشل=$totalFail  بلا مدقِّق=$totalUnknown" -ForegroundColor Red }
+Write-Host ""

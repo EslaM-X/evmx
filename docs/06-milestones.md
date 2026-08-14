@@ -1,0 +1,161 @@
+# 06 — Milestones (v0.1 → v0.5)
+
+> لكل إصدار: **هدف واحد**، مخرجات محددة، معيار نجاح **مقيس**، وقائمة "خارج النطاق" صريحة.
+> إصدار لا يمر بمعياره لا يُرقَّم. لا نصف-إصدارات.
+
+قاعدة عامة على كل الإصدارات:
+- كل الاختبارات تعمل على `MockProvider` من الـFixtures Registry (08). صفر شبكة في CI الافتراضي.
+- `cargo clippy -D warnings` + `cargo fmt --check` + `cargo deny check` تمر.
+- `PROJECT_MAP.md` مُحدَّث **قبل** إغلاق الإصدار، مش بعده.
+
+---
+
+## v0.1 — Acquisition + شجرة مقروءة
+
+**الهدف الوحيد:** `evmx tx` و`evmx trace` يشتغلوا على معاملة حقيقية.
+
+**المخرجات**
+- الـworkspace بالـcrates السبعة (بعضها هيكل فارغ مقصود).
+- `TraceProvider` + `HttpProvider` + `MockProvider`.
+- `RawSource` بـ`raw_hash` (D-11 مطبَّق من أول يوم — إضافته لاحقًا مؤلمة).
+- `ExecutionTree` من `callTracer`.
+- عرض بشري للشجرة + `--format json`.
+- تهيئة `tracing` كاملة (04).
+
+**معيار النجاح**
+1. ثلاث معاملات مرجعية في الـregistry (`simple-transfer`، `erc20-transfer`، `deep-nested-defi`) تُنتج شجرة مطابقة لـ`insta` snapshot، بايت-ببايت.
+2. `sum(children.gas_used) <= parent.gas_used` يمر على كل الـfixtures **للعقد غير الجذرية فقط**. الجذر مستثنى بدليل من `0003` — راجع التصحيح في `02 §3`. المعيار على الجذر هو `root.gas_used == receipt.gas_used`.
+3. إعادة التشغيل مرتين على نفس الـfixture ⇒ مخرج JSON متطابق بايت-ببايت.
+4. اختبار `no_secret_in_logs` (04 §5) يمر.
+5. `evmx trace` على tx غير معدّنة ⇒ `E_TX_NOT_MINED`، exit 1، بلا panic.
+
+**خارج النطاق:** فك الأسماء، storage، أي كشف.
+
+---
+
+## v0.2 — Execution Tree كتمثيل داخلي كامل
+
+**الهدف الوحيد:** الشجرة تصبح IR يُبنى عليه، مش عرضًا جميلًا.
+
+**المخرجات**
+- كل `FrameKind` مدعوم: `CALL/STATICCALL/DELEGATECALL/CALLCODE/CREATE/CREATE2`.
+- تمييز `address` مقابل `code_address` (03 §4) وظهوره في العرض.
+- `FrameStatus` بكل حالاته + فك `Error(string)` و`Panic(uint256)`.
+- قاموس selectors محلي مُضمَّن + وسم `UNTRUSTED_LABEL` (D-14).
+
+**معيار النجاح**
+1. fixture لكل `FrameKind` في الـregistry، وكلها تُحلَّل بلا `Unknown`.
+2. fixture لـ`DELEGATECALL` يُثبت أن `address != code_address` وأن العرض يفرّق بينهما.
+3. fixture بـrevert مخصص يُظهر السبب مفكوكًا، وfixture بـrevert غير قياسي يُظهر bytes خام **بلا تخمين**.
+4. اسم دالة غير معروف في القاموس ⇒ يُعرض الـselector فقط، ولا يُخترع اسم.
+5. اختبار يؤكد أن أي حقل موسوم `UNTRUSTED_LABEL` لا يظهر في مخرج `--format json` المخصص للأدوات.
+
+**خارج النطاق:** الـtimeline، الـstate.
+
+---
+
+## v0.3 — State Diff + StateEvidence
+
+**الهدف الوحيد:** `evmx diff` بثلاثة مصادر وسلّم سلطة.
+
+**المخرجات**
+- `prestateTracer` diffMode + التطبيع الإجباري لـ`DATA32` (05 §3.2).
+- `StateEvidence` بـ`source` و`derivation` لكل عنصر (D-04).
+- cross-check مع `eth_getStorageAt` / `eth_getBalance` / `eth_getTransactionCount` عند N-1 وN.
+- كشف `EVIDENCE_CONFLICT` وتصعيده.
+- تحويلات ERC-20 من الـlogs، موسومة `UNTRUSTED_INTERPRETATION`.
+- **تعريف** `AccessTimeline` كنوع وواجهة producer (بدون تنفيذ) — استعدادًا لـRISK-01.
+
+**معيار النجاح**
+1. على كل fixture: كل slot متغيّر في `prestateTracer.post` يطابق `eth_getStorageAt` عند N. صفر اختلاف.
+2. `nonce` المرسل يزيد 1 بالضبط في كل fixture.
+3. معادلة الـbalance تُغلق، أو الفارق مُعلَّم `UNEXPLAINED_DELTA` صراحة (ممنوع الابتلاع الصامت).
+4. fixture مُصنَّع فيه تعارض متعمد بين المصدرين ⇒ المخرج `EVIDENCE_CONFLICT`، **لا** اختيار تلقائي لأحدهما.
+5. fixture بقيمة storage مختصرة (`0x4`) وأخرى كاملة لنفس القيمة ⇒ يُعتبران متطابقين بعد التطبيع.
+
+**خارج النطاق:** الكشف، الـreplay.
+
+---
+
+## v0.4 — أول detector: `reentrancy.classic`
+
+**الهدف الوحيد:** إشارة `PATTERN_CANDIDATE` بأدلة كاملة، بلا أي ادعاء أقوى.
+
+**المخرجات**
+- `AccessTimeline` بـ`StructLogsProducer` (RPC، `disableMemory:true`، step cap صريح).
+- `Detector` trait + `reentrancy.classic` بشروط R1..R6 والنفي الصريح (03 §6).
+- توليد E1..E5 كاملة، وبناء `Finding` مستحيل بدونها.
+- `evmx detect` بمخرج `PATTERN_CANDIDATE` أو `NO_FINDING`.
+
+**معيار النجاح — مصفوفة، مش رقم واحد**
+
+الـregistry يقسم إلى:
+
+| الفئة | المتوقع | العدد الأدنى لإغلاق v0.4 |
+|---|---|---|
+| `detector_known_positive` | `PATTERN_CANDIDATE` + **مجموعة الأدلة المتوقعة بالضبط** | 3 |
+| `detector_known_negative` | `NO_FINDING` | 12 |
+| `edge_guarded` | `NO_FINDING` بسبب `GUARD_DETECTED` | 2 |
+| `edge_staticcall` | `NO_FINDING` (لا يمكن الكتابة) | 1 |
+| `edge_delegatecall` | حسب `expected.json` — يختبر تمييز `address`/`code_address` | 2 |
+
+**الشرط:** لكل fixture، الناتج الفعلي = `expected.json` **في الـverdict وفي مجموعة الأدلة معًا**. أي انحراف = `FAIL`، حتى لو الـverdict صح والأدلة ناقصة. verdict صحيح بأدلة خاطئة هو أسوأ من فشل صريح.
+
+**مقاييس تُنشر في `docs/benchmark.md` بعد كل تشغيلة:** precision، recall، وقائمة أسماء الـfixtures الفاشلة. لا رقم بلا القائمة.
+
+**خارج النطاق:** أي محاولة إثبات. الـdetector لا يعرف أن `evmx-proof` موجودة.
+
+---
+
+## v0.5 — Proof Engine + Artifact + Verify
+
+**الهدف الوحيد:** `evmx prove` ينتج `.evmxproof`، و`evmx verify` يتحقق منه offline.
+
+**المخرجات**
+- `WitnessBuilder` (المكان الوحيد الذي يتكلم مع الشبكة في هذه المرحلة).
+- `ReplayEngine` بـ`revm`، يقرأ من الـwitness حصريًا (`WitnessMiss` = خطأ، لا جلب).
+- الـcanonical writer + كل متجهات CV-01..CV-18.
+- دالة `decide` بجدول الحقيقة الكامل (05 §6.3).
+- `evmx verify` بفحوص V1..V8 و`--online` و`--strict`.
+- `ReplayProducer` للـtimeline + cross-check مع `StructLogsProducer` (INV-8).
+
+**معيار النجاح**
+1. **الحتمية:** `evmx prove` على نفس الـfixture مرتين ⇒ ملفان متطابقان بايت-ببايت، ونفس `proof_id`.
+2. **الحتمية عبر الأجهزة:** نفس الـproof يُنتَج على Windows وLinux بنفس الـhash (وظيفة CI على المنصتين).
+3. **الاكتفاء الذاتي:** `evmx verify` بلا أي اتصال شبكة (مقطوعة فعليًا في بيئة الاختبار) يمر على proof سليم.
+4. **الكشف عن العبث:** لكل من الحالات التالية، proof مُعطَّب عمدًا في الـregistry يفشل **بالفحص الصحيح تحديدًا**، لا بأي فشل عام:
+   | العبث | يجب أن يفشل عند |
+   |---|---|
+   | تغيير بايت في `witness.storage` | V5 ثم V6 |
+   | تغيير `verdict.value` يدويًا | V7 |
+   | تغيير `proof_id` | V8 |
+   | إعادة ترتيب مفاتيح object | V1 |
+   | حذف عنصر evidence | V4 ثم V7 |
+   | استبدال ملف مصدر خام | V3 |
+5. **جدول الحقيقة:** كل صف من الأحد عشر في 05 §6.3 له اختبار وحدة.
+6. **cross-check:** timeline الـreplay = timeline الـstructLogs على كل fixture، أو `TIMELINE_MISMATCH` صريح.
+7. `SYNTHETIC` لا يصل لـ`PROOF_VERIFIED` — اختبار مخصص.
+
+**خارج النطاق:** fuzzing، differential، أي client ثانٍ، أي AI.
+
+---
+
+## تسلسل التبعية بين الإصدارات
+
+```text
+v0.1 ─► v0.2 ─► v0.3 ─┬─► v0.4 ─► v0.5
+                      │            ▲
+                      └────────────┘
+                   AccessTimeline يُعرَّف في v0.3
+                   ويُنفَّذ مرتين: structLogs (v0.4) ثم replay (v0.5)
+```
+
+**نقطة القرار OQ-02:** عند نهاية v0.3، نقيس حجم استجابة structLogs على أكبر fixture. لو تجاوز الحد العملي، نقدّم `revm` إلى v0.4 ونؤجل جزءًا من الـwitness لـv0.5. القرار يُسجَّل في `PROJECT_MAP` ببيانات، لا بانطباع.
+
+---
+
+## ما بعد v0.5 (للتوثيق فقط، ممنوع البدء فيه)
+
+`v0.6` تحقق متبادل بين نسختين من الأداة · `v0.7` fuzzing → minimizer → proof · `v0.8` differential عبر clients · `v0.9` EELS oracle · `v1.0` `evmx incident`.
+
+كل واحد منها يحتاج مراجعة معمارية مستقلة قبل أن يُكتب له سطر.

@@ -1,0 +1,215 @@
+# PROJECT_MAP — EVMX Proof Engine
+
+> الذاكرة الخارجية للمشروع. أي قرار معماري لا يوجد هنا = غير موجود.
+> يُحدَّث مع كل تغيير في الـarchitecture، وقبل بداية كل milestone.
+
+| | |
+|---|---|
+| **الحالة** | `ARCHITECTURE REVIEW — round 2` (لم تُجمَّد بعد) |
+| **آخر تحديث** | 2026-08-13 |
+| **النطاق المعتمد** | v0.1 → v0.5 |
+| **الكود** | لم يبدأ. ممنوع كتابة Rust قبل `ARCHITECTURE FROZEN` |
+| **لغة الوثائق** | عربية + مصطلحات إنجليزية. كل الـidentifiers والـschemas والـcode إنجليزي فقط |
+
+---
+
+## [DOCS INDEX]
+
+| الملف | يجيب على |
+|---|---|
+| [01-tech-stack.md](01-tech-stack.md) | إيه بنستخدم، بأي إصدار، وليه — ومصفوفة الاعتمادية لكل crate |
+| [02-system-flow.md](02-system-flow.md) | الرحلة من tx hash للـartifact، مرحلة بمرحلة، بشروط فشل صريحة |
+| [03-architecture.md](03-architecture.md) | حدود الـcrates، العقود (traits)، نماذج البيانات، تعريف الـdetector |
+| [04-logging.md](04-logging.md) | التتبع غير الحظري، الحقول القياسية، منع تسريب الأسرار |
+| [05-proof-format.md](05-proof-format.md) | الـcanonicalization، مخطط `.evmxproof`، الـverdicts، معنى كل ✓ في `verify` |
+| [06-milestones.md](06-milestones.md) | v0.1→v0.5 بمعايير نجاح مقيسة وخارج-النطاق صريح |
+| [07-threat-model.md](07-threat-model.md) | حدود الثقة، سيناريوهات الهجوم، الثوابت الأمنية INV-1..INV-11 |
+| [08-fixtures-registry.md](08-fixtures-registry.md) | الـregistry ككيان رسمي: المخطط، دورة الحياة، عقد CI |
+
+---
+
+## [SCOPE]
+
+### داخل النطاق
+- Ethereum mainnet + public testnets (Sepolia, Holesky/ما يخلفها).
+- معاملات **تاريخية مُعدَّنة** فقط.
+- مصدر التنفيذ: JSON-RPC من execution client واحد في v0.1–v0.5.
+- Reproduction = إعادة تنفيذ محلية عند نفس الـblock من witness مسجَّل.
+- detector واحد فقط: reentrancy (classic، single-transaction).
+
+### خارج النطاق (v0.x)
+- EVM-equivalent chains (L2s, sidechains) — التصميم لا يمنعها، لكن لا تُختبَر ولا تُدعَم.
+- pending / simulated transactions.
+- cross-transaction و cross-block attacks (read-only reentrancy عبر معاملات منفصلة).
+- fuzzing (v0.7)، differential across clients (v0.8)، EELS oracle (v0.9).
+- أي استخدام لـAI في مسار الـverdict — إلى الأبد. راجع `07-threat-model.md` INV-9.
+
+---
+
+## [TECH_STACK] — ملخص
+
+Rust stable **1.97.1**، MSRV مثبتة على **1.91.0**، edition **2024**.
+الاعتماد الأساسي: `alloy-*` (granular، ممنوع الـmeta-crate)، `revm 42.0.1`، `clap 4.6.6`، `tokio 1.53.1`، `tracing 0.1.44`.
+`ethers-rs` ممنوع. القائمة الكاملة والمبررات ومصفوفة الاعتمادية لكل crate: **[01-tech-stack.md](01-tech-stack.md)**.
+
+---
+
+## [SYSTEM_FLOW] — ملخص
+
+```text
+tx hash
+   │
+   ▼
+evmx-rpc ──────► RawSource (bytes + raw_hash)      [eth_getTransaction*, debug_trace*]
+   │
+   ▼
+evmx-trace ────► ExecutionTree (Frames, arena)
+   │
+   ├──────────► AccessTimeline (ترتيب SLOAD/SSTORE/CALL)   ◄── v0.4
+   ▼
+evmx-state ────► StateDiff + StateEvidence{Rpc|Trace|Replay}
+   │
+   ▼
+evmx-detectors► Claim + Evidence[]                  → verdict = PATTERN_CANDIDATE
+   │
+   ▼
+evmx-proof ────► Witness → Reproduction → Verification → Verdict
+   │
+   ▼
+.evmxproof ────► evmx verify (offline strict / --online)
+```
+
+التفصيل الكامل بالأهداف القابلة للتحقق: **[02-system-flow.md](02-system-flow.md)**.
+
+---
+
+## [ARCHITECTURE] — شجرة الـcrates
+
+```text
+evmx/
+├── crates/
+│   ├── evmx-core/         الأنواع المشتركة فعليًا + أخطاء الـdomain + قواعد canonicalization
+│   ├── evmx-rpc/          TraceProvider trait + HttpProvider + MockProvider
+│   ├── evmx-trace/        RawTrace → ExecutionTree → AccessTimeline
+│   ├── evmx-state/        StateDiff + StateEvidence + token interpretation
+│   ├── evmx-detectors/    Detector trait + reentrancy.classic (منطق نقي، لا I/O)
+│   ├── evmx-proof/        Witness + Replay (revm) + Verifier + .evmxproof I/O
+│   └── evmx-cli/          clap + tracing init + stdout/stderr contract
+├── tests/
+│   └── fixtures/          Fixtures Registry (كيان رسمي — 08)
+├── tools/
+│   └── rpc-provider-check.ps1   أداة حسم OQ-01 (لا علاقة لها بالـruntime)
+├── docs/
+├── Cargo.toml             workspace
+├── rust-toolchain.toml    1.97.1
+└── deny.toml
+```
+
+### اتجاه الاعتمادية (ملزم)
+
+```text
+evmx-cli
+   ↓
+evmx-proof
+   ↓
+evmx-detectors
+   ↓
+evmx-trace ── evmx-state ── evmx-rpc
+   ↓             ↓             ↓
+        evmx-core (لا يعتمد على أي crate داخلي)
+```
+
+- **ممنوع circular dependencies.** يُفرَض بالـworkspace graph + فحص `cargo tree` في CI.
+- `evmx-detectors` **ممنوع** أن يعتمد على `evmx-rpc`. الـdetector يستقبل IR جاهز ولا يعرف الشبكة.
+- `evmx-core` لا يحتوي إلا الأنواع المستخدمة في **crateين أو أكثر فعليًا**. لا micro-files، ولا trait لكود يُستدعى مرة واحدة.
+
+التفصيل + عقود الواجهات + نماذج البيانات: **[03-architecture.md](03-architecture.md)**.
+
+---
+
+## [DECISIONS] — سجل القرارات
+
+| ID | القرار | الحالة | المبرر المختصر |
+|---|---|---|---|
+| D-01 | Rust + workspace من 7 crates | FROZEN | أداء، EVM ecosystem، revm/alloy |
+| D-02 | `alloy` granular بدل `ethers-rs` وبدل الـmeta-crate | FROZEN | ethers مهجور؛ الـmeta-crate يجرّ اعتمادات لا نحتاجها |
+| D-03 | `TraceProvider` trait كنقطة عزل وحيدة عن الشبكة | FROZEN | تبديل المزوّد/الclient لاحقًا بدون لمس المنطق |
+| D-04 | StateEvidence بثلاثة مصادر + authority ladder | FROZEN | prestateTracer وحده لا يكفي (مراجعة #1) |
+| D-05 | Canonicalization مواصفة مستقلة بإصدار مستقل | FROZEN | بدونها الـartifact مجرد JSON report (مراجعة #2) |
+| D-06 | فصل Claim → Evidence → Reproduction → Verification → Verdict | FROZEN | يسمح بـ"الdetector قال candidate والproof رفض" (مراجعة #3) |
+| D-07 | `PROOF_VERIFIED` بدل `CONFIRMED` + scope statement إجباري | FROZEN | إثبات سلوك ≠ إثبات exploitability (مراجعة #4) |
+| D-08 | envelope كامل للـreproduction + **witness مضمّن** | FROZEN | reproducibility حقيقية + verify يعمل offline (مراجعة #5) |
+| D-09 | Fixtures Registry كيان رسمي بـmetadata وregistry index | FROZEN | regression suite حقيقي (مراجعة #7) |
+| D-10 | keccak256 لكل الـhashing؛ لا sha2 | FROZEN | متاح في alloy-primitives، domain-native، dependency أقل |
+| D-11 | raw sources تُهَش كـ**bytes كما وصلت**، لا re-serialization | FROZEN | يمنع فئة كاملة من عدم التطابق |
+| D-12 | fork engine = `revm` in-process، لا Anvil subprocess | RECOMMENDED | determinism، التقاط الwitness طبيعي، لا بيئة عملية خارجية |
+| D-13 | AccessTimeline له producer قابل للتبديل؛ structLogs في v0.4، revm في v0.5 | RECOMMENDED | راجع RISK-01 أدناه |
+| D-14 | selector→signature من قاموس محلي مُضمَّن، لا 4byte.directory | FROZEN | third-party labels غير موثوقة (07 INV-6) |
+| D-15 | stdout = مخرجات machine-readable فقط؛ stderr = logs | FROZEN | pipe-ability + لا تلوّث للـartifacts |
+
+---
+
+## [RISKS]
+
+| ID | الخطر | الأثر | الاستجابة |
+|---|---|---|---|
+| RISK-01 | كشف الـreentrancy يحتاج **ترتيب** SLOAD/SSTORE مقابل CALL، وde لا يوفره `callTracer` ولا `prestateTracer` | v0.4 قد يحتاج قدرة RPC إضافية (structLogs) أو تقديم revm من v0.5 إلى v0.4 | `AccessTimeline` كواجهة مجرّدة من v0.3؛ producer أول = structLogs بحدود صارمة؛ producer ثانٍ = revm في v0.5 ويصبح الاثنان cross-check (INV-8) |
+| RISK-02 | حجم استجابة structLogs لمعاملة كبيرة قد يصل لمئات الميجابايت | فشل ذاكرة / timeout | `disableMemory:true`، step cap صريح، streaming parse، وإسقاط المعاملة كـ`INCONCLUSIVE(TRACE_TOO_LARGE)` لا crash |
+| RISK-03 | اختلاف صيغ `prestateTracer` بين clients/providers | كسر الـparser عند تبديل المزوّد | fixtures لكل client في الـregistry + `client_profile` في `evmx-rpc` |
+| RISK-04 | المزوّد النهائي غير محدد؛ بعض المزوّدين يقيّدون `debug_*` | تعطيل v0.1 بالكامل | checklist القدرات في 01 §5 يُنفَّذ **قبل** أول سطر Rust |
+
+---
+
+## [ORPHANS & PENDING]
+
+### أسئلة مفتوحة تمنع التجميد
+- **OQ-01 — المزوّد النهائي.** لا يُختار بالاسم. يُحسم بتشغيل `tools/rpc-provider-check.ps1` على كل مرشّح وملء المصفوفة في [provider-eval.md](provider-eval.md). الأداة تعطي `ACCEPT` / `REJECT` / `INCONCLUSIVE`، وسقوط أي قدرة إجبارية = `REJECT` بلا تعويض. **آخر blocker فعلي أمام التجميد.**
+- **OQ-02 — هل نقدّم revm من v0.5 إلى v0.4؟** مرتبط بـRISK-01. القرار عند نهاية v0.3 ببيانات حقيقية عن حجم structLogs على fixtures.
+- **OQ-03 — hardfork resolution.** كيف نحدد الـspec id للـblock تاريخيًا بدون شبكة (جدول مُضمَّن مقابل استعلام). مطلوب قبل v0.5.
+- **OQ-04 — الـwitness لمعاملات ما قبل الهدف.** `REPLAY_PREFIX` (إعادة تنفيذ tx 0..i-1) مقابل `STATE_OVERRIDE`. الأول أصدق والثاني أرخص. القرار عند بداية v0.5.
+
+### مؤجَّل بوعي (لا يُنفَّذ الآن)
+- ترجمة الوثائق للإنجليزية عند أول release عام.
+- `evmx incident` (التقرير الموحّد) — بعد v0.5.
+- v0.6 proof verification المتبادل بين أدوات مختلفة، v0.7 fuzzing، v0.8 differential، v0.9 EELS.
+- توقيع الـartifacts تشفيريًا (signed proofs) — مذكور في 07 كسطح هجوم، التنفيذ خارج v0.x.
+
+### غير مربوط بعد (orphans)
+- لا يوجد. أي نوع أو ملف يُنشأ بدون مالك في الشجرة أعلاه يُسجَّل هنا فورًا.
+
+---
+
+## [FREEZE GATE] — شروط `ARCHITECTURE FROZEN`
+
+- [ ] `tools/rpc-provider-check.ps1` مُشغَّل على كل مرشّح، والمصفوفة في `provider-eval.md` ممتلئة.
+- [ ] OQ-01 محسوم بناءً على المصفوفة ومسجَّل كـD-16.
+- [ ] `05-proof-format.md` فيه test vectors للـcanonicalization (≥ 12 حالة، شاملة `0x01` vs `0x1`).
+- [ ] `08-fixtures-registry.md` فيه 3 fixtures حقيقية مُسجَّلة فعلًا (positive / negative / edge).
+- [ ] جدول الـverdict decision function مراجَع سطرًا بسطر.
+- [ ] كل INV في `07-threat-model.md` له آلية إنفاذ محددة (مش نية).
+- [ ] مراجعة معمارية أخيرة → تحديث هذا الملف إلى `FROZEN` مع التاريخ.
+
+---
+
+## [MAP CHANGELOG]
+
+| التاريخ | التغيير |
+|---|---|
+| 2026-08-14 | **`.gitattributes` قبل أول commit.** الجهاز عليه `core.autocrlf=true`؛ بدون قواعد صريحة يحوّل Git نهايات الأسطر عند الـcheckout فتتغيّر البايتات بين المنصات. ملفات `sources/` الحالية نجت **بالصدفة** (صفر LF)، وأول fixture فيها سطر جديد كانت ستُشوَّه بصمت فيسقط `content_hash` وضمان التجميد معه — و`06 v0.5 §2` يشترط نفس الهاش على Windows وLinux. القاعدة: `sources/**` و`*.raw` و`*.evmxproof` تُعامَل كبايتات (`-text`)، والباقي `eol=lf`. مُتحقَّق: `git check-attr` يعطي `text: unset` لكل ملفات الأدلة. |
+| 2026-08-14 | **FIXTURES FROZEN.** الثلاث بـ`frozen: true` و`expected_written: true`. أول commit: `Freeze v0.1 reference fixtures`. من الآن أي تعديل على `sources/` يكسر `content_hash` ويفشل البناء — التغيير يتطلب revision صريحة لا تعديلًا صامتًا. |
+| 2026-08-14 | **فصل الطبقات الأربع** (08 §1.0): `sources/` أدلة خام · `measurements/derived.json` قياسات تحسبها الأدوات · `expected/assertions.json` أحكام بشرية · `metadata.json` هوية ووصف بلا قياسات. القاعدة: الرقم المحسوب ليس حكمًا بشريًا. تقاعدت ستة تأكيدات كانت قياسات مجرّدة (عدد الإطارات، الهاش الـcanonical) وانتقلت لـ`measurements/`؛ معرّفاتها لا يُعاد استخدامها. الاستثناء المقصود: قياس مقترن بحكم بشري عن معناه يبقى (تجاوز غاز الجذر في 0003). |
+| 2026-08-14 | **`known_negative` → `detector_known_negative`.** الاسم القديم كان يُقرأ كأنه «ثبت أن هذه المعاملة ليست ثغرة» — ادعاء أوسع من الدليل بكثير. الاسم الجديد يقيّده بالـdetector وبالأدلة المقيَّمة، والتعريف مكرَّر عمدًا في `registry.json` تحت `role_semantics` ليقرأه من يفتح الفهرس وحده. |
+| 2026-08-14 | تصحيح في `02 §3`: التفسير السببي لتجاوز غاز الجذر (ردّ الغاز) كان مكتوبًا بصيغة حقيقة وهو **فرضية غير مُتحقَّقة**. فُصل الملاحَظ عن المُفترَض؛ المُلزِم هو الاستثناء الملاحَظ لا سببه. |
+| 2026-08-14 | **تصحيح invariant في المواصفة، بدليل من mainnet.** `02 §3` و`06 v0.1` كانا يشترطان `sum(children.gas_used) <= parent.gas_used` **لكل عقدة**. في `0003` مجموع غاز أبناء الجذر 425,827 مقابل 400,850 للجذر — تجاوز 24,977، في الجذر **حصرًا** (32 عقدة غير جذرية كلها سليمة). السبب أن الجذر يبلّغ محاسبة المعاملة كاملة (`root.gasUsed == receipt.gasUsed`). الشرط صار «لكل عقدة غير جذرية». لو بقي على صيغته، لكان أول رد فعل «إصلاح» parser سليم أو استبعاد fixture صحيحة. |
+| 2026-08-14 | **`expected/` مكتوب — assertions لا نسخة بيانات.** 45 تأكيدًا بشريًا عبر الـfixtures الثلاث (42 PASS · 3 DEFERRED · 0 FAIL). كل تأكيد بـ`kind` يفصل `INVARIANT` (يجب أن يصح لأي client) عن `OBSERVED` (سلوك هذا الالتقاط) — بدون هذا الفصل يتسلل سلوك client ليصبح قاعدة. أقوى التأكيدات تقاطعات بين مصادر مختلفة (S4 مقابل S1/S2). المؤلِّف والمدقِّق منفصلان: `fixture-check-expected.ps1` يعتبر تأكيدًا بلا مُدقِّق فشلًا للبوابة. `frozen` ما زال false. |
+| 2026-08-14 | **Track A بدأ.** ثلاث fixtures حقيقية ملتقَطة (`0001` frame واحد عمق 0 · `0002` 21 frame عمق 4 · `0003` 33 frame عمق 7، 27,491 opcode). أدوات جديدة: `fixture-capture` / `fixture-remeasure` / `fixture-registry` + `lib/canon-json.ps1` كنسخة **واحدة** من الـcanonicalizer يشترك فيها الجميع. الـfixtures بحالة `frozen:false` و`expected_written:false` — بوابة `review` البشرية (08 §4) لم تُعبَر بعد. Provider Gate يبقى OPEN. |
+| 2026-08-14 | استخراج الـcanonicalizer لمكتبة مشتركة كشف ثلاثة عيوب كانت مستترة: `ConvertTo-Canon` كانت تقرأ `$MaxCanonDepth` من نطاق المُستدعي (تعمل في أداة وتفشل في أخرى بـ`CANON_DEPTH_EXCEEDED` كاذب)؛ `Get-RawResultSlice` كانت تستخدم `TrimEnd('}')` فتقتطع أقواسًا تخصّ الحمولة؛ وحساب عمق النداءات كان بـoff-by-one فأعطى 0 لكل شجرة. الثلاثة استُبدلت بماسح JSON حقيقي مغطّى بسبع حالات اختبار. |
+| 2026-08-14 | **أول trace حقيقي — وكشف عطلًا في أداتنا.** الهاش كان يغطي غلاف JSON-RPC ومعه `id` المتغيّر بالضرورة، فأعطى `P3 = FAIL` كاذبًا وكان سيرفض **كل** مزوّد حقيقي. مُثبَت بـprobe: نداءان بنفس الـid متطابقان بايت-ببايت، وحمولة `result` متطابقة دائمًا. الـmock لم يكشفه لأنه يردّ `id` ثابتًا. التصحيح دخل المواصفة: `05 §3.4.1` — الهاش على حمولة `result` وحدها، ويصحح D-11 و08 معًا. |
+| 2026-08-14 | أول قياسات P6 حقيقية: ~230–540 بايت/opcode خامًا، ~14–17 مضغوطًا. معاملة بمليون opcode ⇒ ~370 MB. مؤشر قوي لصالح تقديم `revm` في OQ-02، لكن ثلاث عيّنات ليست قرارًا. تفاصيل في `provider-eval.md §2.4`. |
+| 2026-08-14 | **أول `REJECT` حقيقي** — `alchemy-app` (Free tier) يصرّح بأن `debug_traceTransaction` غير متاح. هذا هو الـnegative control المطلوب: مسار `FAIL → REJECT` مُثبَت على مزوّد حقيقي لا على mock. اكتشاف مهم: المزوّد أرسل `-32600` (Invalid Request في المواصفة) بينما المعنى `-32601`؛ التصنيف نجح **بنص الرسالة لا بالكود**. يُنقل إلى `evmx-rpc`: `تصنيف الخطأ = f(code, message)`. RISK-03 تحقق في أول احتكاك حقيقي. تفاصيل في `provider-eval.md §2.3 و§4.1-٥`. |
+| 2026-08-13 | إعادة تسمية `P5_archive_state` → `P5_historical_state` + حقول `tested_block` / `tested_depth` / `historical_state_verified`. السبب: أي عدد منتهٍ من العيّنات لا يثبت تغطية كل تاريخ Ethereum؛ الاسم القديم كان يدّعي أكثر مما يُثبت. `alchemy-public` أُعيد تصنيفه من negative control إلى **صف معايرة** — `INCONCLUSIVE` ليست دليلًا على غياب قدرة. |
+| 2026-08-13 | **أول تشغيلة حقيقية** (`alchemy-public`, mainnet head 25,748,509). P1/P5 نجحا على بيانات حقيقية. P2/P4 رجعا `INCONCLUSIVE` بسبب HTTP 401 — والأداة على حق: 401 لا يثبت غياب قدرة. نتيجتان تصحيحيتان: رفع `ArchiveDepth` الافتراضي من 50k إلى **5M** (50k كان يمرّره عقد باحتفاظ جزئي)، وتصحيح رسالة P5 لتذكر العمق الفعلي بدل قيمة الوسيط. التفاصيل في `provider-eval.md §4.1`. |
+| 2026-08-13 | إضافة `LICENSE` (MIT OR Apache-2.0) و`README.md`. الترخيص المزدوج هو عرف Rust/Ethereum tooling: MIT للاحتكاك الصفري، Apache-2.0 لمنحة البراءات التي تطلبها المؤسسات. |
+| 2026-08-13 | إضافة `-ArchiveBlock` و`conditions_fingerprint` للأداة: بدون تثبيت المعاملة والـblock، كل تشغيلة تختبر هدفًا مختلفًا (الـhead يتحرك)، والمقارنة بين المزوّدين تفقد معناها. صفوف بـfingerprint مختلف لا تُوضع في نفس الجدول. |
+| 2026-08-13 | إضافة `tools/rpc-provider-check.ps1` و`provider-eval.md`. OQ-01 صار مسارًا قابلًا للتنفيذ بدل سؤال مفتوح. الأداة مُختبَرة على mock RPC محلي بثلاثة سيناريوهات (كامل القدرات / بلا prestateTracer / أرشيف مزيّف) وأعطت ACCEPT / REJECT / REJECT على الترتيب. |
+| 2026-08-13 | إنشاء الخريطة. دمج مراجعة الـSenior review (النقاط 1–7): tri-source evidence، canonicalization مستقلة، فصل Claim/Evidence/Verdict، `PROOF_VERIFIED`، envelope كامل، مصفوفة alloy، Fixtures Registry. إضافة `07-threat-model.md` و`08-fixtures-registry.md`. تسجيل RISK-01 (ترتيب الوصول للـstate) و D-08 (witness مضمّن). |

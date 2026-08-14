@@ -1,0 +1,67 @@
+{
+    "schema":  "1",
+    "note":  "حمولة result معزولة لكل مصدر — بلا غلاف JSON-RPC (docs/05 §3.4.1)",
+    "hash_alg":  "sha256",
+    "sources":  [
+                    {
+                        "id":  "S1",
+                        "method":  "eth_getTransactionByHash",
+                        "tracer":  null,
+                        "stored_as":  "S1.raw",
+                        "payload_bytes":  7817,
+                        "raw_sha256":  "0xf4f572f20aea3c37102ec65c1ed75a8810950f4b77fa88236f5449f6b9ba66a0",
+                        "canonical_sha256":  "0xfcb9743e32f97e353dbe6335bc3466c3fa916e72b14c96a00a5ea7f151357c1e",
+                        "latency_ms":  117
+                    },
+                    {
+                        "id":  "S2",
+                        "method":  "eth_getTransactionReceipt",
+                        "tracer":  null,
+                        "stored_as":  "S2.raw",
+                        "payload_bytes":  18110,
+                        "raw_sha256":  "0x41bfebf99f35b360e0198c40880399365ba3e740ddeb56c26164abaed100cfd0",
+                        "canonical_sha256":  "0xe78a73a90926c5fe0d0b396a6d67cb200418c6b2180a057fc01bd9192bd3e1a6",
+                        "latency_ms":  119
+                    },
+                    {
+                        "id":  "S4",
+                        "method":  "debug_traceTransaction",
+                        "tracer":  "callTracer",
+                        "stored_as":  "S4.raw",
+                        "payload_bytes":  51061,
+                        "raw_sha256":  "0x436938f91305a8eb8276ae17cd79e66f7ff2b2bfc51de833165ea5c56252ac49",
+                        "canonical_sha256":  "0x436938f91305a8eb8276ae17cd79e66f7ff2b2bfc51de833165ea5c56252ac49",
+                        "latency_ms":  422
+                    },
+                    {
+                        "id":  "S5",
+                        "method":  "debug_traceTransaction",
+                        "tracer":  "prestateTracer/diffMode",
+                        "stored_as":  "S5.raw",
+                        "payload_bytes":  159519,
+                        "raw_sha256":  "0xadd9af4d4a3a9ac92613805161f2aabb5edffc17aae799db05b3272e0c681cb0",
+                        "canonical_sha256":  "0xadd9af4d4a3a9ac92613805161f2aabb5edffc17aae799db05b3272e0c681cb0",
+                        "latency_ms":  199
+                    },
+                    {
+                        "id":  "S6",
+                        "method":  "debug_traceTransaction",
+                        "tracer":  "structLogs",
+                        "stored_as":  "S6.raw.gz",
+                        "payload_bytes":  10162802,
+                        "raw_sha256":  "0x57f5b9e57b14b851719e466010a7012093c0cbaeea018546a20820d8b37f94b1",
+                        "canonical_sha256":  "0x47265b50d7668b46941c58eed89ad7e93a905867fbc511e74db8164d346f9221",
+                        "latency_ms":  417
+                    },
+                    {
+                        "id":  "S3",
+                        "method":  "eth_getBlockByNumber",
+                        "tracer":  null,
+                        "stored_as":  "S3.raw",
+                        "payload_bytes":  18927,
+                        "raw_sha256":  "0x0ce207fa605ccc560f1d908a372620ebd7cd9695ff47dd8d97b32b36543ee55a",
+                        "canonical_sha256":  "0x0ce207fa605ccc560f1d908a372620ebd7cd9695ff47dd8d97b32b36543ee55a",
+                        "latency_ms":  298
+                    }
+                ]
+}

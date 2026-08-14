@@ -1,0 +1,87 @@
+{
+    "schema":  "1",
+    "tool":  "evmx rpc-provider-check",
+    "provider":  "alchemy-app",
+    "endpoint_host":  "eth-mainnet.g.alchemy.com",
+    "chain_id":  "0x1",
+    "checked_at_utc":  "2026-08-13T21:14:18Z",
+    "hash_alg":  "sha256",
+    "hash_note":  "\u0623\u062f\u0627\u0629 \u062a\u0642\u0627\u0631\u064a\u0631\u060c \u0644\u0627 \u062a\u064f\u0646\u062a\u062c proof artifacts. \u0645\u062d\u0631\u0643 \u0627\u0644\u0625\u062b\u0628\u0627\u062a \u064a\u0633\u062a\u062e\u062f\u0645 keccak256 (docs/05 D-10).",
+    "parameters":  {
+                       "history_depth":  128,
+                       "archive_depth":  5000000,
+                       "sample_tx":  2,
+                       "timeout_sec":  60,
+                       "structlogs_timeout_sec":  240,
+                       "tx_pinned":  false,
+                       "archive_block_pinned":  false
+                   },
+    "conditions_fingerprint":  "0x614c49fb07cf407e1b1cae9bb0fa554b1ab3edc9f44aa4abd9c493ff3627584b",
+    "checks":  {
+                   "P1_basic_rpc":  {
+                                        "state":  "PASS",
+                                        "reason":  ""
+                                    },
+                   "P2_callTracer":  {
+                                         "state":  "FAIL",
+                                         "reason":  "\u0627\u0644\u0642\u062f\u0631\u0629 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629: {\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32600,\"message\":\"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access.\"}}"
+                                     },
+                   "P3_trace_determinism":  {
+                                                "state":  "SKIPPED",
+                                                "reason":  "P2 \u0644\u0645 \u064a\u0646\u062c\u062d"
+                                            },
+                   "P4_prestate_diff":  {
+                                            "state":  "FAIL",
+                                            "reason":  "\u0627\u0644\u0642\u062f\u0631\u0629 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629: {\"jsonrpc\":\"2.0\",\"id\":12,\"error\":{\"code\":-32600,\"message\":\"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access.\"}}"
+                                        },
+                   "P5_historical_state":  {
+                                               "state":  "PASS",
+                                               "reason":  "\u062d\u0627\u0644\u0629 \u062a\u0627\u0631\u064a\u062e\u064a\u0629 \u0645\u064f\u062b\u0628\u064e\u062a\u0629 \u0639\u0646\u062f block 0x13c99b2 (\u0639\u0645\u0642 5000000\u060c nonce \u0645\u062a\u0645\u0627\u064a\u0632). \u0644\u064a\u0633\u062a \u0627\u062f\u0639\u0627\u0621\u064b \u0628\u062a\u063a\u0637\u064a\u0629 \u0643\u0644 \u0627\u0644\u062a\u0627\u0631\u064a\u062e"
+                                           },
+                   "P6_structLogs":  {
+                                         "state":  "FAIL",
+                                         "reason":  "\u063a\u064a\u0631 \u0645\u062f\u0639\u0648\u0645 \u2014 \u064a\u0624\u062b\u0631 \u0639\u0644\u0649 OQ-02 \u0641\u0642\u0637\u060c \u0644\u0627 \u0639\u0644\u0649 \u0642\u0628\u0648\u0644 \u0627\u0644\u0645\u0632\u0648\u0651\u062f"
+                                     }
+               },
+    "required_checks":  [
+                            "P1_basic_rpc",
+                            "P2_callTracer",
+                            "P3_trace_determinism",
+                            "P4_prestate_diff",
+                            "P5_historical_state"
+                        ],
+    "measurements":  {
+                         "structLogs_samples":  [
+                                                    {
+                                                        "tx":  "0x4ee7e4723785731f48172885064a7206c5957182d263a1c99ecdda71c518277b",
+                                                        "state":  "FAIL",
+                                                        "reason":  "\u0627\u0644\u0642\u062f\u0631\u0629 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629: {\"jsonrpc\":\"2.0\",\"id\":25,\"error\":{\"code\":-32600,\"message\":\"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access.\"}}"
+                                                    },
+                                                    {
+                                                        "tx":  "0xb64502b04e1ca4d752ad6610c60acc8d6ad73c1bd9d8f491ebb001ec1d1596f5",
+                                                        "state":  "FAIL",
+                                                        "reason":  "\u0627\u0644\u0642\u062f\u0631\u0629 \u063a\u064a\u0631 \u0645\u062a\u0627\u062d\u0629: {\"jsonrpc\":\"2.0\",\"id\":26,\"error\":{\"code\":-32600,\"message\":\"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access.\"}}"
+                                                    }
+                                                ]
+                     },
+    "evidence":  {
+                     "chain_id":  "0x1",
+                     "chain_head":  "0x188e4f2",
+                     "reference_tx":  "0x4ee7e4723785731f48172885064a7206c5957182d263a1c99ecdda71c518277b",
+                     "reference_tx_block":  "0x188e472",
+                     "archive_block":  "0x13c99b2",
+                     "archive_probe_account":  "0x759bc3171177e551a89040d7b61bf8c087b940ed",
+                     "archive_nonce_before":  37,
+                     "archive_nonce_after":  38,
+                     "archive_subcalls":  "eth_getCode=OK, eth_getStorageAt=OK, eth_getBalance=OK",
+                     "tested_block":  "0x13c99b2",
+                     "tested_depth":  5000000,
+                     "historical_state_verified":  true
+                 },
+    "notes":  [
+
+              ],
+    "decision":  "REJECT",
+    "decision_reason":  "\u0642\u062f\u0631\u0629 \u0625\u062c\u0628\u0627\u0631\u064a\u0629 \u0633\u0627\u0642\u0637\u0629: P2_callTracer, P4_prestate_diff. \u0644\u0627 \u064a\u064f\u0639\u0648\u064e\u0651\u0636 \u0628\u0633\u0639\u0631 \u0648\u0644\u0627 \u0628\u0623\u062f\u0627\u0621.",
+    "matrix_row":  "| alchemy-app | PASS | FAIL | FAIL | PASS | SKIP | FAIL | \u2014 | \u2014 | **REJECT** |"
+}

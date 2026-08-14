@@ -1,0 +1,45 @@
+﻿
+EVMX — RPC provider capability check
+provider : alchemy-app
+endpoint host : eth-mainnet.g.alchemy.com
+ملاحظة   : الـURL لا يُكتب في أي ملف مخرجات — المضيف فقط.
+
+P1 — Basic JSON-RPC
+    eth_chainId              → 0x1  (1034 ms)
+    eth_blockNumber          → 0x188e4f2 (25748722)
+    eth_getBlockByNumber     → 0x188e472، 912 معاملة
+    eth_getTransactionByHash → 0x4ee7e4723785731f48172885064a7206c5957182d263a1c99ecdda71c518277b
+    eth_getTransactionReceipt → status 0x1، gasUsed 0x800b
+  P1_basic_rpc             PASS
+
+P2 — debug_traceTransaction (callTracer)
+  P2_callTracer            FAIL  — القدرة غير متاحة: {"jsonrpc":"2.0","id":11,"error":{"code":-32600,"message":"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access."}}
+
+P3 — Trace determinism (نفس المعاملة مرتين)
+  P3_trace_determinism     SKIPPED  — P2 لم ينجح
+
+P4 — prestateTracer (diffMode)
+  P4_prestate_diff         FAIL  — القدرة غير متاحة: {"jsonrpc":"2.0","id":12,"error":{"code":-32600,"message":"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access."}}
+
+P5 — Historical State Capability (عند block تاريخي مُحدَّد)
+    حساب الاختبار : 0x759bc3171177e551a89040d7b61bf8c087b940ed
+    nonce @ 0x13c99b1 = 37   →   nonce @ 0x13c99b2 = 38
+    eth_getCode=OK  |  eth_getStorageAt=OK  |  eth_getBalance=OK
+  P5_historical_state      PASS  — حالة تاريخية مُثبَتة عند block 0x13c99b2 (عمق 5000000، nonce متمايز). ليست ادعاءً بتغطية كل التاريخ
+
+P6 — structLogs (CAPABILITY / MEASUREMENT — غير مُلزِم)
+    0x4ee7e47237…  FAIL — القدرة غير متاحة: {"jsonrpc":"2.0","id":25,"error":{"code":-32600,"message":"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access."}}
+    0xb64502b04e…  FAIL — القدرة غير متاحة: {"jsonrpc":"2.0","id":26,"error":{"code":-32600,"message":"debug_traceTransaction is not available on the Free tier - upgrade to Pay As You Go, or Enterprise for access."}}
+  P6_structLogs            FAIL  — غير مدعوم — يؤثر على OQ-02 فقط، لا على قبول المزوّد
+
+════════════════════════════════════════════════════════════
+  DECISION: REJECT
+  قدرة إجبارية ساقطة: P2_callTracer, P4_prestate_diff. لا يُعوَّض بسعر ولا بأداء.
+════════════════════════════════════════════════════════════
+
+صف جاهز للصق في docs/provider-eval.md:
+| alchemy-app | PASS | FAIL | FAIL | PASS | SKIP | FAIL | — | — | **REJECT** |
+
+لتشغيل المرشّح التالي بنفس الشروط بالضبط:
+  -TxHash 0x4ee7e4723785731f48172885064a7206c5957182d263a1c99ecdda71c518277b -ArchiveBlock 0x13c99b2 -HistoryDepth 128 -SampleTx 2
+
