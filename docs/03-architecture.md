@@ -137,7 +137,8 @@ pub struct Frame {
     pub kind: FrameKind,
     pub caller: Address,
     pub address: Address,        // سياق التخزين
-    pub code_address: Address,   // يختلف عن address في DELEGATECALL — الفرق حاسم للـreentrancy
+    pub code_address: Address,   // مصدر الشفرة. يختلف عن address في DELEGATECALL،
+                                 // و**قد يكون مجهولًا** مع تفويض EIP-7702 (E-a)
     pub value: U256,
     pub input: Bytes,
     pub gas: u64,
@@ -160,6 +161,16 @@ pub enum FrameStatus {
 ```
 
 **نقطة تصميم مقصودة:** `address` مقابل `code_address`. في `DELEGATECALL` الكود يعمل على تخزين المتصل. أي detector يقارن العناوين بدون التفريق بينهما سيعطي نتائج خاطئة، وده مصدر false positives الأول في أدوات المنافسين.
+
+> **تصحيح `E-c` (EIP-7702).** الصياغة الأولى افترضت أن `code_address = to` في `CALL`. **هذا خطأ واقعي مع الحسابات المفوَّضة**: `0004` تحوي نداء `CALL` على حساب مفوَّض نفّذ شفرة تقع في عنوان آخر، والشجرة لا تحمل أي إشارة إلى ذلك (`11 §O-1` و`§O-6`).
+>
+> الصياغة الصحيحة:
+> - `address` — **صاحب التخزين والسياق**. يبقى الحساب المُنادى عليه، والتفويض لا ينقله.
+> - `code_address` — **مصدر الشفرة**، و**قد يكون غير مؤكَّد**. لا يُفترض `= to`.
+>
+> والقيد على الـdetectors: لا تُبنى مقارنة عناوين على `code_address` غير مؤكَّد المصدر. هذا **قيد تصميم مستنتَج**، لا قياسٌ على detector — لا detector مكتوب بعد.
+>
+> التنفيذ في v0.4 (`E-e`). v0.2 المجمَّدة لا تُمسّ.
 
 `RevertReason` يفكّ `Error(string)` و`Panic(uint256)` القياسيين فقط. أي شيء آخر يبقى bytes خام. ممنوع التخمين.
 
