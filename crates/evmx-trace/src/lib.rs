@@ -14,6 +14,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod labels;
+
 use evmx_core::{
     Address, B256, Bytes, ExecutionTree, Frame, FrameId, FrameKind, FrameStatus, JsonValue,
     TraceError, TraceLog, U256, decode_revert, derive_storage_context,
