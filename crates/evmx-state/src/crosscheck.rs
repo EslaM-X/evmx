@@ -103,6 +103,20 @@ pub fn check_nonce(diff: &StateDiff, tx: &TransactionFacts) -> NonceCheck {
 // ══════════════════════════════════════════════════════════ الرصيد
 
 /// نتيجة معادلة رصيد المُرسِل.
+///
+/// # هذه معادلة **تحت نموذج تدفق محدَّد**، وليست invariant
+///
+/// `pre − post == fee + value_transferred` تفترض أن المُرسِل **دافع صافٍ**:
+/// يدفع غازه وقيمته ولا يستقبل شيئًا داخل معاملته. النموذج شائع، وليس قانونًا:
+/// عقد يستطيع أن يرسل ETH إلى المُرسِل في المعاملة نفسها، فتنهار المعادلة بلا
+/// خطأ في أي مصدر.
+///
+/// لذلك التسمية مقصودة: `BalanceCheck` **تقاطع** لا `BalanceInvariant`. من
+/// يسمّيها invariant يحوّل نموذجًا افتراضيًا إلى قانون، ثم يقرأ أي انحراف عنه
+/// عطلًا بدل أن يقرأه حالة لم يشملها النموذج.
+///
+/// خروج التدفق عن النموذج له مخرَجان مسمّيان — [`BalanceOutcome::UnexplainedDelta`]
+/// و[`BalanceOutcome::UnexplainedIncrease`] — ولا شيء منهما خطأ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BalanceCheck {
     pub sender: Address,

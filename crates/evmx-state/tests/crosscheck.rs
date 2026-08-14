@@ -240,6 +240,34 @@ fn erc20_candidates_on_real_receipts() {
     assert_eq!(total, 9);
 }
 
+/// **معادلة الرصيد لا تُسمّى invariant** — حارس تسمية.
+///
+/// المعادلة صحيحة تحت نموذج «المُرسِل دافع صافٍ» وحده. عقد يرسل ETH إلى
+/// المُرسِل في المعاملة نفسها يكسرها بلا خطأ في أي مصدر. تسميتها invariant
+/// تحوّل نموذجًا افتراضيًا إلى قانون، فيُقرأ الانحراف عطلًا بدل أن يُقرأ حالة
+/// خارج النموذج.
+///
+/// الفحص على الشفرة دون التعليقات — التوثيق يذكر الكلمة بالضرورة كي ينفيها.
+#[test]
+fn the_balance_equation_is_never_named_an_invariant() {
+    let code: String = include_str!("../src/crosscheck.rs")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    for banned in ["invariant", "Invariant", "INVARIANT"] {
+        assert!(
+            !code.contains(banned),
+            "crosscheck.rs: {banned:?} يرفع نموذج تدفق إلى قانون"
+        );
+    }
+    assert!(
+        code.contains("pub struct BalanceCheck"),
+        "الفلترة لم تُفرغ الملف"
+    );
+}
+
 /// الغلاف لا يملك مهربًا — الوصول يمر باسم يقول ما هو.
 ///
 /// الفحص على **الشفرة دون التعليقات**، بخلاف الحارس المفرداتي في
