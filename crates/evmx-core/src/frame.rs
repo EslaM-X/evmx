@@ -3,6 +3,7 @@
 //! التمثيل arena بمؤشرات رقمية لا `Rc<RefCell<…>>`: التسلسل أسهل، والاجتياز أسرع،
 //! ومدقّق الاستعارة لا يقاوم.
 
+use crate::decode::{RevertAgreement, RevertDecode, compare_revert_reason};
 use alloy_primitives::{Address, B256, Bytes, U256};
 
 pub type FrameId = u32;
@@ -142,11 +143,15 @@ pub fn derive_storage_context(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameStatus {
     Success,
-    /// نص الخطأ كما ورد من الـtracer. لا يُفسَّر ولا يُصنَّف في v0.1 —
-    /// التصنيف بلا مواصفة تخمين.
     Failed {
+        /// نص الخطأ كما ورد من الـtracer. لا يُفسَّر ولا يُصنَّف.
         error: String,
-        revert_reason: Option<String>,
+        /// `revertReason` كما أبلغ عنه الـclient — **دليل مستقل**.
+        /// geth يفكّ `Error(string)` بنفسه (`eth/tracers/native/call.go`)،
+        /// فهذا الحقل نتيجة فكّ بتنفيذ آخر، لا مرجعًا لفكّنا.
+        client_revert_reason: Option<String>,
+        /// ما فككناه نحن من `output`. الفشل مسجَّل لا مبتلَع.
+        decoded: RevertDecode,
     },
 }
 
@@ -199,6 +204,31 @@ impl Frame {
     #[must_use]
     pub const fn is_failed(&self) -> bool {
         matches!(self.status, FrameStatus::Failed { .. })
+    }
+
+    /// يقارن ما فككناه بما أبلغ عنه الـclient.
+    ///
+    /// **يُحسب عند الطلب ولا يُخزَّن.** نتيجة المقارنة مشتقة من حقول موجودة،
+    /// وتخزينها يخلق نسخة ثانية من الحقيقة قد تتقادم — نفس مبدأ فصل
+    /// `measurements/` عن `sources/` في الـfixtures.
+    ///
+    /// `None` للإطارات الناجحة.
+    #[must_use]
+    pub fn revert_agreement(&self) -> Option<RevertAgreement> {
+        match &self.status {
+            FrameStatus::Success => None,
+            FrameStatus::Failed {
+                client_revert_reason,
+                decoded,
+                ..
+            } => {
+                let ours = match decoded {
+                    RevertDecode::Decoded(d) => Some(d),
+                    RevertDecode::Failed(_) => None,
+                };
+                Some(compare_revert_reason(ours, client_revert_reason.as_deref()))
+            }
+        }
     }
 }
 

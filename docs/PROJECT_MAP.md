@@ -168,6 +168,9 @@ evmx-trace ── evmx-state ── evmx-rpc
 - **OQ-03 — hardfork resolution.** كيف نحدد الـspec id للـblock تاريخيًا بدون شبكة (جدول مُضمَّن مقابل استعلام). مطلوب قبل v0.5.
 - **OQ-04 — الـwitness لمعاملات ما قبل الهدف.** `REPLAY_PREFIX` (إعادة تنفيذ tx 0..i-1) مقابل `STATE_OVERRIDE`. الأول أصدق والثاني أرخص. القرار عند بداية v0.5.
 
+### لا بيانات revert حقيقية
+الـfixtures الثلاث كلها ناجحة (`status = 0x1`، صفر إطار فاشل). فكّ `Error(string)`/`Panic(uint256)` ومسار المقارنة مع `revertReason` مغطّيان بمدخلات مُصنَّعة فقط — `structural behavior only; no real fixture validation yet`. يلزم fixture بمعاملة فاشلة قبل الاعتماد على أي منهما.
+
 ### أنواع إطارات بلا fixture من mainnet
 `CALLCODE` · `CREATE` · `CREATE2` · `SELFDESTRUCT` — تُحلَّل ويُشتق سياق تخزينها، ومغطاة باختبارات بنيوية على مدخلات مُصنَّعة. **لا ادعاء بأن الشكل الذي يصدره geth لها مطابق لما صنعناه.** يلزم fixture حقيقية لكل نوع قبل الاعتماد عليها. مطلوب قبل إغلاق v0.2 معيار 1.
 
@@ -198,6 +201,7 @@ evmx-trace ── evmx-state ── evmx-rpc
 
 | التاريخ | التغيير |
 |---|---|
+| 2026-08-14 | **v0.2 خطوة 2 — فك `Error(string)` و`Panic(uint256)`.** 65 اختبارًا يمر. القرار الحاكم: `revertReason` من الـclient **دليل مستقل لا مخرج متوقَّع** — geth يفكّه بنفسه، فهو نتيجة تنفيذ آخر. عند الاختلاف يُصدَر `RevertAgreement::Diverge` بالنصّين معًا ولا يُصحَّح أحدهما بالآخر (منطق v0.8 مطبَّقًا على مصدرين متاحين اليوم). حمولة مكسورة بـselector معروف تُسجَّل `RevertDecode::Failed` ولا تتحول إلى `Unknown` — الطمس يخفي تناقضًا. رمز `Panic` يُحفظ خامًا بلا تسمية؛ التسمية label ومكانها الخطوة 3. `revert_agreement()` تُحسب عند الطلب ولا تُخزَّن، بنفس مبدأ فصل `measurements/` عن `sources/`. **فجوة مسجَّلة:** الـfixtures الثلاث ناجحة كلها، فمسار المقارنة غير مُتحقَّق على mainnet — يلزم fixture بمعاملة فاشلة. |
 | 2026-08-14 | **v0.2 خطوة 1 — تغطية `FrameKind` كاملة + بنية فك الترميز.** 34 اختبارًا يمر. `SELFDESTRUCT` أُضيف **بدليل لا بتخمين**: مصدر geth (`eth/tracers/native/call.go`) يوثّق `OnEnter` بأنه يُستدعى «via call, create or selfdestruct»، والحقل `Type vm.OpCode` يُسلسَل باسم الـopcode. قرار مسجَّل: `SELFDESTRUCT` لا يُنفَّذ فيه كود، فـ`code_address = None` و`address = from` (الحساب المحذوف) — معاملته كنداء عادي كانت ستجعل الكود «يُنفَّذ» عند المستفيد. اشتقاق سياق التخزين صار دالة واحدة `derive_storage_context` تُختبر مباشرة ومن خلال الـparser معًا. `AUTHCALL` غير مضاف: لم يدخل mainnet. |
 | 2026-08-14 | **أول كود Rust — `evmx-core` + `evmx-trace`.** 18 اختبارًا يمر (9 core · 5 trace · 4 fixtures). **النتيجة الحاسمة:** البايتات الـcanonical من Rust هاشها يطابق `canonical_trace_hash` المجمَّد الذي أنتجته أداة PowerShell قبل وجود أي Rust — تنفيذان مستقلان لقواعد `05 §3` وصلا لنفس البايتات. الـcrates الخمس الباقية غير موجودة عمدًا. `StorageSlot` و`Evidence` **لم تُضافا** رغم ورودهما في قائمة الأنواع: v0.1 لا تلمس الحالة ولا تصدر أحكامًا، وإضافتهما الآن واجهات غير مُختبَرة تتصلّب قبل أن يثبت شكلها. |
 | 2026-08-14 | **`.gitattributes` قبل أول commit.** الجهاز عليه `core.autocrlf=true`؛ بدون قواعد صريحة يحوّل Git نهايات الأسطر عند الـcheckout فتتغيّر البايتات بين المنصات. ملفات `sources/` الحالية نجت **بالصدفة** (صفر LF)، وأول fixture فيها سطر جديد كانت ستُشوَّه بصمت فيسقط `content_hash` وضمان التجميد معه — و`06 v0.5 §2` يشترط نفس الهاش على Windows وLinux. القاعدة: `sources/**` و`*.raw` و`*.evmxproof` تُعامَل كبايتات (`-text`)، والباقي `eol=lf`. مُتحقَّق: `git check-attr` يعطي `text: unset` لكل ملفات الأدلة. |

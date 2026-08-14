@@ -81,6 +81,115 @@ pub fn selector(data: &[u8]) -> Option<[u8; 4]> {
     data.get(..4)?.try_into().ok()
 }
 
+/// `Error(string)` — `keccak256("Error(string)")[..4]`.
+pub const ERROR_STRING: [u8; 4] = [0x08, 0xc3, 0x79, 0xa0];
+/// `Panic(uint256)` — `keccak256("Panic(uint256)")[..4]`.
+pub const PANIC_UINT256: [u8; 4] = [0x4e, 0x48, 0x7b, 0x71];
+
+/// محتوى بيانات الـrevert بعد الفك.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevertData {
+    /// لا بيانات — `revert()` بلا حمولة، أو نفاد غاز.
+    Empty,
+    /// `Error(string)` القياسي.
+    Error(String),
+    /// `Panic(uint256)` القياسي. **الرقم الخام بلا تسمية.**
+    /// ربط الرقم باسم («تجاوز حسابي» مثلًا) label، ومكانه الخطوة 3 موسومًا
+    /// `UNTRUSTED_LABEL`، لا هنا.
+    Panic(U256),
+    /// خطأ مخصص أو حمولة غير معروفة. **لا تخمين ولا تفسير.**
+    /// نحتفظ بالـselector والطول ليقرر مستوى أعلى ماذا يفعل بهما.
+    Unknown {
+        selector: Option<[u8; 4]>,
+        len: usize,
+    },
+}
+
+/// نتيجة محاولة الفك — الفشل يُسجَّل ولا يُبتلع ولا يتحول إلى `Unknown`.
+///
+/// حمولة `Error(string)` مشوَّهة ليست «خطأً غير معروف»؛ هي بيانات تدّعي شكلًا
+/// ولا تحققه، وطمسها في `Unknown` يخفي تناقضًا حقيقيًا.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevertDecode {
+    Decoded(RevertData),
+    Failed(DecodeError),
+}
+
+/// يفك بيانات الـrevert من `output` الإطار.
+///
+/// selector غير معروف ⇒ [`RevertData::Unknown`] وليس خطأً: الأخطاء المخصصة
+/// شائعة ومشروعة. أما selector معروف بحمولة مكسورة ⇒ خطأ صريح.
+#[must_use]
+pub fn decode_revert(output: &[u8]) -> RevertDecode {
+    if output.is_empty() {
+        return RevertDecode::Decoded(RevertData::Empty);
+    }
+    let Some(sel) = selector(output) else {
+        return RevertDecode::Decoded(RevertData::Unknown {
+            selector: None,
+            len: output.len(),
+        });
+    };
+    let body = &output[4..];
+    match sel {
+        ERROR_STRING => match dynamic_string(body, 0) {
+            Ok(s) => RevertDecode::Decoded(RevertData::Error(s.to_owned())),
+            Err(e) => RevertDecode::Failed(e),
+        },
+        PANIC_UINT256 => match u256_at(body, 0) {
+            Ok(code) => RevertDecode::Decoded(RevertData::Panic(code)),
+            Err(e) => RevertDecode::Failed(e),
+        },
+        _ => RevertDecode::Decoded(RevertData::Unknown {
+            selector: Some(sel),
+            len: output.len(),
+        }),
+    }
+}
+
+/// نتيجة مقارنة فكّنا بما أبلغ عنه الـclient.
+///
+/// **لا أحدهما مرجع للآخر.** `revertReason` من geth دليل مستقل: هو أيضًا نتيجة
+/// فكّ، لكن بتنفيذ آخر. التطابق يقوّي الثقة، والاختلاف اكتشاف يستحق التوقف —
+/// لا يُصحَّح أحدهما بالآخر (نفس منطق v0.8 مطبَّقًا على مصدرين متاحين الآن).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevertAgreement {
+    /// الاثنان فكّا نفس النص.
+    Agree,
+    /// الـclient أبلغ ونحن لم نستطع الفك.
+    ClientOnly { client: String },
+    /// نحن فككنا والـclient صامت.
+    EvmxOnly { evmx: String },
+    /// لا أحد منهما أعطى نصًا.
+    Neither,
+    /// **اكتشاف**: الاثنان أعطيا نصًا مختلفًا.
+    Diverge { evmx: String, client: String },
+}
+
+/// يقارن نصًا فككناه بنص أبلغ عنه الـclient.
+#[must_use]
+pub fn compare_revert_reason(
+    decoded: Option<&RevertData>,
+    client_reported: Option<&str>,
+) -> RevertAgreement {
+    let ours = match decoded {
+        Some(RevertData::Error(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    match (ours, client_reported) {
+        (Some(a), Some(b)) if a == b => RevertAgreement::Agree,
+        (Some(a), Some(b)) => RevertAgreement::Diverge {
+            evmx: a.to_owned(),
+            client: b.to_owned(),
+        },
+        (Some(a), None) => RevertAgreement::EvmxOnly { evmx: a.to_owned() },
+        (None, Some(b)) => RevertAgreement::ClientOnly {
+            client: b.to_owned(),
+        },
+        (None, None) => RevertAgreement::Neither,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

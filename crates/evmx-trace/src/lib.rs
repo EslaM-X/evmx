@@ -16,7 +16,7 @@
 
 use evmx_core::{
     Address, B256, Bytes, ExecutionTree, Frame, FrameId, FrameKind, FrameStatus, JsonValue,
-    TraceError, TraceLog, U256, derive_storage_context,
+    TraceError, TraceLog, U256, decode_revert, derive_storage_context,
 };
 
 /// حد عمق الشجرة. عمق EVM الأقصى 1024؛ نتجاوزه قليلًا لنميّز الرفض المشروع
@@ -85,10 +85,13 @@ fn build(
     let status = match node.get("error").and_then(JsonValue::as_str) {
         Some(err) => FrameStatus::Failed {
             error: err.to_owned(),
-            revert_reason: node
+            // بلاغ الـclient يُحفظ كما ورد، منفصلًا عن فكّنا. الاثنان دليلان
+            // مستقلان، والمقارنة بينهما تُحسب عند الطلب لا هنا.
+            client_revert_reason: node
                 .get("revertReason")
                 .and_then(JsonValue::as_str)
                 .map(str::to_owned),
+            decoded: decode_revert(&output),
         },
         None => FrameStatus::Success,
     };

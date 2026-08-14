@@ -23,7 +23,7 @@ pub enum CanonError {
 /// خطأ في قراءة ترميز ABI.
 ///
 /// كل حالة تحمل الأرقام التي تسمح بتشخيصها بلا إعادة تشغيل.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum DecodeError {
     #[error("بيانات مقتطعة: مطلوب {need} بايت والمتاح {have}")]
     Truncated { need: usize, have: usize },

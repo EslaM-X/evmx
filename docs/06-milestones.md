@@ -44,7 +44,13 @@
 - قاموس selectors محلي مُضمَّن + وسم `UNTRUSTED_LABEL` (D-14).
 
 **معيار النجاح**
-1. fixture لكل `FrameKind` في الـregistry، وكلها تُحلَّل بلا `Unknown`.
+1. fixture **حقيقية من mainnet** لكل `FrameKind`، وكلها تُحلَّل بلا `Unknown`.
+
+   > **الحالة (2026-08-14):** الأنواع السبعة كلها تُحلَّل، لكن `CALLCODE` و`CREATE` و`CREATE2` و`SELFDESTRUCT` مغطاة بـ**اختبارات بنيوية على مدخلات مُصنَّعة فقط** — `structural behavior only; no real fixture validation yet`.
+   >
+   > وجود النوع في مصدر geth شيء، وشكل الـ`CallFrame` الذي يصلنا منه بكل تفاصيله شيء آخر. الأول مُتحقَّق، الثاني **لا**. لا يُنقل أي نوع إلى قائمة الـmainnet-validated قبل fixture حقيقية له.
+   >
+   > `AUTHCALL` (EIP-3074) غير مضاف: لم يدخل mainnet.
 2. fixture لـ`DELEGATECALL` يُثبت أن `address != code_address` وأن العرض يفرّق بينهما.
 3. fixture بـrevert مخصص يُظهر السبب مفكوكًا، وfixture بـrevert غير قياسي يُظهر bytes خام **بلا تخمين**.
 4. اسم دالة غير معروف في القاموس ⇒ يُعرض الـselector فقط، ولا يُخترع اسم.

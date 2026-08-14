@@ -23,6 +23,7 @@ pub mod error;
 pub mod frame;
 pub mod json;
 
+pub use decode::{RevertAgreement, RevertData, RevertDecode, compare_revert_reason, decode_revert};
 pub use error::{CanonError, DecodeError, TraceError};
 pub use frame::{
     ExecutionTree, Frame, FrameId, FrameKind, FrameStatus, TraceLog, derive_storage_context,
