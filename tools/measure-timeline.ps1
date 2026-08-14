@@ -20,7 +20,10 @@ param(
     # صراحةً إن كان `to = null` (معاملة إنشاء عقد) بدل أن يخمّن.
     [string]$RootAddress,
     # لتوجيه الأداة إلى أدلة مُصنَّعة عند اختبار الحرّاس. لا يمسّ المجمَّدة.
-    [string]$FixturesDir
+    [string]$FixturesDir,
+    # يبني أدلة مُصنَّعة مؤقتة ويشغّل الحارسين عليها، فيصير إثبات إطلاقهما
+    # أمرًا واحدًا يعيده أي مراجع بدل ملفات في جهاز أحدهم.
+    [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -62,6 +65,67 @@ function Get-Hex {
 # العنوان أدنى 20 بايت من كلمة المكدس.
 function Get-AddrFromWord { param([string]$Word) Get-Hex -Word $Word -Width 40 }
 function Get-Slot         { param([string]$Word) Get-Hex -Word $Word -Width 64 }
+
+# ══════════════════════════════════════════════ اختبار الحرّاس الذاتي
+if ($SelfTest) {
+    $root = Join-Path $env:TEMP ("evmx-selftest-" + $PID)
+    if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+    $A = '0x1111111111111111111111111111111111111111'
+    $B = '0x2222222222222222222222222222222222222222'
+
+    function New-SynthFixture {
+        param([string]$Name, $To, [object[]]$Logs)
+        $dir = Join-Path $root "$Name\sources"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $dir 'S1.raw'),
+            (@{ from = $A; to = $To; nonce = '0x1'; value = '0x0' } | ConvertTo-Json -Compress))
+        [System.IO.File]::WriteAllText((Join-Path $dir 'S4.raw'),
+            (@{ type = 'CALL'; from = $A; to = $B; gas = '0x1'; gasUsed = '0x1'; input = '0x' } | ConvertTo-Json -Compress))
+        [System.IO.File]::WriteAllText((Join-Path $dir 'S5.raw'), '{"pre":{},"post":{}}')
+        [System.IO.File]::WriteAllText((Join-Path $dir 'S6.raw'),
+            (@{ structLogs = $Logs; gas = 1; failed = $false; returnValue = '0x' } | ConvertTo-Json -Depth 6 -Compress))
+    }
+
+    $push = @{ pc = 0; op = 'PUSH1'; gas = 100; gasCost = 3; depth = 1; stack = @() }
+    New-SynthFixture -Name '9001-create-op'  -To $B    -Logs @($push, @{ pc = 2; op = 'CREATE';  gas = 97; gasCost = 32000; depth = 1; stack = @('0x0','0x0','0x0') })
+    New-SynthFixture -Name '9002-null-to'    -To $null -Logs @($push)
+    New-SynthFixture -Name '9003-create2-op' -To $B    -Logs @($push, @{ pc = 2; op = 'CREATE2'; gas = 97; gasCost = 32000; depth = 1; stack = @('0x0','0x0','0x0','0xdeadbeef') })
+
+    $cases = @(
+        @{ Name = 'CREATE  => يفشل';             Dir = '9001-create-op';  Extra = @();                   Expect = 1; Guard = 'F-h' },
+        @{ Name = 'CREATE2 => يفشل مستقلًا';     Dir = '9003-create2-op'; Extra = @();                   Expect = 1; Guard = 'F-h' },
+        @{ Name = 'tx.to = null => يفشل';        Dir = '9002-null-to';    Extra = @();                   Expect = 1; Guard = 'F-i' },
+        @{ Name = 'null مع -RootAddress => يمر'; Dir = '9002-null-to';    Extra = @('-RootAddress', $B); Expect = 0; Guard = '-'   }
+    )
+
+    Write-Host '# اختبار حرّاس measure-timeline الذاتي'
+    Write-Host ("# الأدلة المُصنَّعة: {0}" -f $root)
+    Write-Host ''
+    $bad = 0
+    foreach ($c in $cases) {
+        # كل حالة في دليل خاص بها، فالفشل على واحدة لا يحجب البقية.
+        $one = Join-Path $root ('__' + $c.Dir)
+        if (-not (Test-Path $one)) {
+            New-Item -ItemType Directory -Force -Path $one | Out-Null
+            Copy-Item -Recurse (Join-Path $root $c.Dir) (Join-Path $one $c.Dir)
+        }
+        $argv = @('-NoProfile', '-File', $PSCommandPath, '-FixturesDir', $one) + $c.Extra
+        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $text = ((& powershell @argv 2>&1 | ForEach-Object { "$_" }) -join "`n")
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+
+        # **المدخل يُستخرَج من المخرَج نفسه** لا من نيّة المشغّل — شرط D-36.
+        $seen  = if ($text -match '(900\d-[a-z0-9-]+)') { $Matches[1] } else { '(غير محدَّد)' }
+        $guard = if ($text -match '(F-[hi])')           { $Matches[1] } else { '-' }
+        $ok = ($code -eq $c.Expect) -and ($seen -eq $c.Dir) -and ($guard -eq $c.Guard)
+        if (-not $ok) { $bad++ }
+        Write-Host ("{0,-32} exit={1} (متوقَّع {2})  المدخل={3,-16} الحارس={4,-4} {5}" -f
+            $c.Name, $code, $c.Expect, $seen, $guard, $(if ($ok) { 'سليم' } else { '** تباين **' }))
+    }
+    Write-Host ''
+    if ($bad -eq 0) { Write-Host 'GUARDS OK'; exit 0 } else { Write-Host ("GUARDS FAILED - {0}" -f $bad); exit 1 }
+}
 
 $names = if ($FixturesDir) {
     @(Get-ChildItem -Path $fixtures -Directory | Sort-Object Name | ForEach-Object { $_.Name })
