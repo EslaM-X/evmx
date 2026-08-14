@@ -184,11 +184,15 @@ fn post_only_code_is_not_account_or_contract_creation() {
 /// نص توضيحي، لا ادعاء عن حساب.
 #[test]
 fn the_model_has_no_creation_vocabulary() {
-    const SOURCES: [(&str, &str); 4] = [
+    const SOURCES: [(&str, &str); 8] = [
         ("lib.rs", include_str!("../src/lib.rs")),
         ("diff.rs", include_str!("../src/diff.rs")),
         ("data32.rs", include_str!("../src/data32.rs")),
         ("error.rs", include_str!("../src/error.rs")),
+        ("quantity.rs", include_str!("../src/quantity.rs")),
+        ("facts.rs", include_str!("../src/facts.rs")),
+        ("crosscheck.rs", include_str!("../src/crosscheck.rs")),
+        ("erc20.rs", include_str!("../src/erc20.rs")),
     ];
     const FORBIDDEN: [&str; 8] = [
         "Created",

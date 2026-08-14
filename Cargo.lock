@@ -814,6 +814,7 @@ dependencies = [
 name = "evmx-state"
 version = "0.1.0"
 dependencies = [
+ "alloy-primitives",
  "evmx-core",
  "serde_json",
  "thiserror",

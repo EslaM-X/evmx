@@ -14,4 +14,7 @@ evmx-core = { path = "../evmx-core" }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
+# keccak للتحقق من ثابت topic0 مقابل التوقيع النصي. **dev فقط**:
+# اعتمادية المكتبة تبقى evmx-core وحدها (D-17).
+alloy-primitives = { workspace = true }
+serde_json       = { workspace = true }

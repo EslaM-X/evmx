@@ -35,6 +35,15 @@ pub enum StateError {
         expected: &'static str,
     },
 
+    /// الشكل صحيح لكن القيمة خارج المجموعة المرصودة — `status` مثلًا.
+    #[error("{at}.{field}: القيمة {value:?} خارج المرصود ({expected})")]
+    UnexpectedValue {
+        at: String,
+        field: &'static str,
+        value: String,
+        expected: &'static str,
+    },
+
     #[error("{at}.{field}: hex غير صالح {value:?}")]
     InvalidHex {
         at: String,
@@ -58,6 +67,19 @@ pub enum StateError {
 
     #[error("عنوان غير صالح: {value:?}")]
     InvalidAddress { value: String },
+
+    /// الدليل لا يحمل رصيد المُرسِل، فالتقاطع **غير قابل للتنفيذ**.
+    ///
+    /// ليست نتيجة فحص فاشل: الفحص لم يجرِ أصلًا. عدم إغلاق المعادلة له
+    /// مخرَج خاص (`BalanceOutcome::UnexplainedDelta`) ولا نظير له هنا —
+    /// وهذا الفصل هو `D-23` بعينه.
+    #[error("رصيد المُرسِل {sender} غائب عن الدليل — التقاطع غير قابل للتنفيذ")]
+    SenderBalanceMissing { sender: String },
+
+    /// `gasUsed × effectiveGasPrice` تجاوز 256 بت. مستحيل ببيانات حقيقية،
+    /// ولا يُلتَف عليه بحساب دائري.
+    #[error("حساب الرسوم تجاوز 256 بت")]
+    FeeOverflow,
 
     /// مفتاحان **مختلفان نصًا** ينهاران إلى مفتاح واحد بعد التطبيع — عنوانان
     /// بصور حروف مختلفة، أو slotان أحدهما مختصر والآخر مبطَّن.
