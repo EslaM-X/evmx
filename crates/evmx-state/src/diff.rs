@@ -26,32 +26,55 @@
 
 use crate::data32::{decode_hex_bytes, normalize_data32};
 use crate::error::StateError;
-use evmx_core::{Address, B256, Bytes, CanonError, JsonValue, U256};
+use evmx_core::{Address, B256, Bytes, JsonValue, U256};
 use std::collections::BTreeMap;
 
 /// مجموعة الحقول المرصودة في حساب. أي مفتاح خارجها يوقف القراءة.
 const ACCOUNT_FIELDS: &str = "balance, code, codeHash, nonce, storage";
 
-/// ما شهد به الدليل عن قيمة حقل واحد.
+/// ما **بلّغ عنه** الـtracer عن قيمة حقل واحد.
 ///
-/// **ليست دائمًا «قبل وبعد»**: غياب الحقل من `post` يعني «لم يتغيّر»، وغيابه
-/// من `pre` يعني أن الدليل **صامت** عن الحالة السابقة — لا أنها كانت صفرًا.
+/// ## هذا النوع يصف تقريرًا، لا يصف العالم
+///
+/// كل حالة أدناه عبارة عن جملة عن **ما ورد في الدليل**، لا جملة عن الحالة
+/// الفعلية على السلسلة. الفرق ليس لفظيًا:
+///
+/// - `pre` يذكر حقلًا و`post` لا يذكره ⇒ **لا تغيير مُبلَّغًا عنه**. أن نستنتج
+///   من ذلك «القيمة لم تتغيّر» يتطلب افتراضًا إضافيًا اسمه [`تمام التقرير`]،
+///   وهو افتراض عن الـtracer لم نتحقق منه بمصدر ثانٍ (v0.3-b محجوبة).
+/// - `post` يذكر حقلًا و`pre` لا يذكره ⇒ الدليل **صامت** عن السابق، لا أنه صفر.
+///
+/// [`تمام التقرير`]: Delta::after_assuming_complete_post
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delta<T> {
-    /// الحقل مذكور في الجانبين. التساوي ممكن: يعني أن الـclient ذكر الحقل
-    /// في `post` رغم عدم تغيّره، وهو دليل يُحفظ لا يُطوى.
-    Changed { before: T, after: T },
-    /// مذكور في `pre` وغائب عن `post` ⇒ لم يتغيّر.
-    Unchanged(T),
-    /// مذكور في `post` وحده. الحالة السابقة **غير مذكورة في الدليل**.
+    /// **مُبلَّغ عنه في الجانبين.** الاسم وصف لموضع القيمتين في الدليل، لا
+    /// ادعاء بأنهما مختلفتان.
     ///
-    /// ليست «أُنشئ»: الدليل لا يقول لماذا غاب النظير. تسميته إنشاءً تفسير،
-    /// والتفسير لا يدخل النموذج (`D-04`).
+    /// `before == after` ممكن ولا يُطوى: يعني أن الـclient ذكر الحقل في `post`
+    /// رغم تساوي القيمتين، وهو بذاته دليل يُحفظ. من يريد «تغيّر فعلي» يسأل
+    /// [`Delta::has_effective_change`] لا يقرأ اسم الحالة.
+    Changed { before: T, after: T },
+
+    /// **مذكور في `pre` وغائب عن `post` ⇒ لا تغيير مُبلَّغًا عنه.**
+    ///
+    /// وليس: «القيمة مؤكَّد أنها لم تتغيّر». `post` دلتا يبلّغ ما رصده الـtracer
+    /// من تغييرات؛ الغياب شهادة على **التقرير** لا على القيمة. تغيير حدث ولم
+    /// يُبلَّغ عنه سيظهر هنا بالضبط، ولن يفرّقه شيء عن عدم التغيّر — وهذا هو
+    /// حدّ ما يمكن قوله بمصدر واحد.
+    Unchanged(T),
+
+    /// **مذكور في `post` وحده.** الحالة السابقة غير مذكورة في الدليل.
+    ///
+    /// ليست «أُنشئ» ولا «نُشر عقد». `0004` تعطي المثال المباشر: الحساب
+    /// `0x1e2b35d8…` **موجود في `pre`** (برصيد وnonce) وتظهر له `code` في
+    /// `post` وحدها. أي أن ظهور شفرة في `post` لا يعني حسابًا جديدًا ولا عقدًا
+    /// منشورًا — الشفرة هناك 23 بايت بالبادئة `0xef0100`، أي مفوِّض لا عقد
+    /// (`docs/10 §S-8`). التفسير لا يدخل النموذج (`D-04`).
     AfterOnly(T),
 }
 
 impl<T> Delta<T> {
-    /// القيمة السابقة إن شهد بها الدليل.
+    /// القيمة السابقة **كما وردت في `pre`**.
     pub fn before(&self) -> Option<&T> {
         match self {
             Delta::Changed { before, .. } | Delta::Unchanged(before) => Some(before),
@@ -59,8 +82,28 @@ impl<T> Delta<T> {
         }
     }
 
-    /// القيمة بعد التنفيذ. متاحة دائمًا: `Unchanged` تعني أنها نفس السابقة.
-    pub fn after(&self) -> &T {
+    /// القيمة اللاحقة **كما وردت في `post`** — `None` إن لم يبلّغ عنها.
+    ///
+    /// هذه هي الدالة التي تصف الدليل وحده. من يحتاج قيمة في كل الحالات
+    /// يستدعي [`Delta::after_assuming_complete_post`] ويقبل افتراضها صراحةً.
+    pub fn reported_after(&self) -> Option<&T> {
+        match self {
+            Delta::Changed { after, .. } | Delta::AfterOnly(after) => Some(after),
+            Delta::Unchanged(_) => None,
+        }
+    }
+
+    /// القيمة اللاحقة **بافتراض أن `post` يبلّغ عن كل تغيير حدث**.
+    ///
+    /// # الافتراض المحمول
+    ///
+    /// في حالة [`Delta::Unchanged`] تعيد هذه الدالة قيمة `pre`. ذلك صحيح
+    /// **فقط إذا** كان تقرير الـtracer تامًّا. هذا افتراض عن أداة، لا حقيقة
+    /// مقيسة: لا مصدر ثانٍ في أدلتنا يشهد على ما لم يبلّغ عنه المصدر الأول،
+    /// وهو بالضبط ما تفتحه v0.3-b عند توفر مزوّد (`OQ-01`).
+    ///
+    /// الاسم طويل عمدًا: من يستدعيها يكون قد قرأ الافتراض.
+    pub fn after_assuming_complete_post(&self) -> &T {
         match self {
             Delta::Changed { after, .. } | Delta::Unchanged(after) | Delta::AfterOnly(after) => {
                 after
@@ -68,11 +111,17 @@ impl<T> Delta<T> {
         }
     }
 
-    /// هل شهد الدليل بتغيّر فعلي؟
+    /// هل وردت القيمة في الجانبين معًا؟ سؤال عن **موضع الدليل** لا عن التغيّر.
+    pub fn is_reported_in_both(&self) -> bool {
+        matches!(self, Delta::Changed { .. })
+    }
+
+    /// هل يشهد الدليل بقيمتين **مختلفتين**؟
     ///
-    /// `AfterOnly` تعطي `false`: الدليل لا يعرف السابق، والادعاء بأن قيمة
-    /// ظهرت في `post` «تغيّرت» يفترض أن غيابها من `pre` يعني صفرًا.
-    pub fn is_changed(&self) -> bool
+    /// `Unchanged` تعطي `false` لأن لا تغيير مُبلَّغًا عنه. و`AfterOnly` تعطي
+    /// `false` كذلك: الدليل لا يعرف السابق، والادعاء بأن قيمة ظهرت في `post`
+    /// «تغيّرت» يفترض أن غيابها من `pre` يعني صفرًا.
+    pub fn has_effective_change(&self) -> bool
     where
         T: PartialEq,
     {
@@ -206,7 +255,7 @@ fn index_by_address<'a>(
     entries: &'a [(String, JsonValue)],
     side: &str,
 ) -> Result<BTreeMap<Address, &'a JsonValue>, StateError> {
-    let mut out = BTreeMap::new();
+    let mut out: BTreeMap<Address, (&str, &JsonValue)> = BTreeMap::new();
     for (key, value) in entries {
         let address = key
             .parse::<Address>()
@@ -214,13 +263,17 @@ fn index_by_address<'a>(
                 value: key.to_owned(),
             })?;
         // مفتاحان مختلفان نصًا لعنوان واحد (صور حروف مختلفة) لا يُدمجان بصمت.
-        if out.insert(address, value).is_some() {
-            return Err(StateError::Canon(CanonError::DuplicateKey {
-                key: format!("{side}.{key}"),
-            }));
+        // قارئ JSON لا يرى هذا التصادم: المفتاحان مختلفان فعلًا عنده.
+        if let Some((first, _)) = out.insert(address, (key.as_str(), value)) {
+            return Err(StateError::CanonicalKeyCollision {
+                at: side.to_owned(),
+                first: first.to_owned(),
+                second: key.to_owned(),
+                canonical: format!("{address:?}"),
+            });
         }
     }
-    Ok(out)
+    Ok(out.into_iter().map(|(k, (_, v))| (k, v)).collect())
 }
 
 /// حقول حساب كما وردت، قبل أي تفسير.
@@ -334,14 +387,18 @@ fn build_storage(
                     expected: "سلسلة hex",
                 })?;
             let value = normalize_data32(text, at, "storage.value")?;
-            // مفتاحان يختلفان نصًا ويتطابقان بعد التطبيع لا يُدمجان بصمت.
-            if out.insert(key, value).is_some() {
-                return Err(StateError::Canon(CanonError::DuplicateKey {
-                    key: format!("{at}.storage.{slot}"),
-                }));
+            // slotان يختلفان نصًا (`0x4` مقابل الصورة المبطَّنة) ويتطابقان بعد
+            // التطبيع لا يُدمجان بصمت — أيّهما يفوز سؤال لا جواب له في الدليل.
+            if let Some((first, _)) = out.insert(key, (slot.as_str(), value)) {
+                return Err(StateError::CanonicalKeyCollision {
+                    at: format!("{at}.storage"),
+                    first: first.to_owned(),
+                    second: slot.to_owned(),
+                    canonical: format!("{key:?}"),
+                });
             }
         }
-        Ok(out)
+        Ok(out.into_iter().map(|(k, (_, v))| (k, v)).collect())
     };
 
     let pre = read(pre, at_pre)?;
