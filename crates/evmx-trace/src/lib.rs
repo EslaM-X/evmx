@@ -16,7 +16,7 @@
 
 use evmx_core::{
     Address, B256, Bytes, ExecutionTree, Frame, FrameId, FrameKind, FrameStatus, JsonValue,
-    TraceError, TraceLog, U256,
+    TraceError, TraceLog, U256, derive_storage_context,
 };
 
 /// حد عمق الشجرة. عمق EVM الأقصى 1024؛ نتجاوزه قليلًا لنميّز الرفض المشروع
@@ -60,18 +60,8 @@ fn build(
         None => None,
     };
 
-    // اشتقاق سياق التخزين — `docs/03 §4`.
-    // DELEGATECALL/CALLCODE: الكود من `to`، والتخزين تخزين المتصل (`from`).
-    // غيرها: الاثنان `to`.
-    let (address, code_address) = if kind.borrows_caller_storage() {
-        (from, to)
-    } else {
-        match to {
-            Some(t) => (t, Some(t)),
-            // CREATE قبل معرفة العنوان: لا سياق تخزين معروف بعد.
-            None => (Address::ZERO, None),
-        }
-    };
+    // اشتقاق سياق التخزين — نقطة قرار واحدة في evmx-core، لا تُكرَّر هنا.
+    let (address, code_address) = derive_storage_context(kind, from, to);
 
     let value = match node.get("value").and_then(JsonValue::as_str) {
         Some(s) => parse_u256(s, "value")?,

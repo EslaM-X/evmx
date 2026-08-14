@@ -20,6 +20,25 @@ pub enum CanonError {
     Malformed(String),
 }
 
+/// خطأ في قراءة ترميز ABI.
+///
+/// كل حالة تحمل الأرقام التي تسمح بتشخيصها بلا إعادة تشغيل.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum DecodeError {
+    #[error("بيانات مقتطعة: مطلوب {need} بايت والمتاح {have}")]
+    Truncated { need: usize, have: usize },
+
+    #[error("إزاحة غير محاذية لحدود الكلمة: {offset}")]
+    UnalignedOffset { offset: usize },
+
+    /// بيانات صغيرة تدّعي طولًا هائلًا — تُرفض ولا تُقصَّ (`docs/07 T-09`).
+    #[error("إزاحة أو طول يتجاوز حدود العنونة: {value}")]
+    OffsetTooLarge { value: String },
+
+    #[error("نص ليس UTF-8 صالحًا عند البايت {at}")]
+    InvalidUtf8 { at: usize },
+}
+
 /// خطأ في بناء شجرة التنفيذ من استجابة `callTracer`.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TraceError {

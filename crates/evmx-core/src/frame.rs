@@ -7,6 +7,24 @@ use alloy_primitives::{Address, B256, Bytes, U256};
 
 pub type FrameId = u32;
 
+/// أنواع الإطارات التي يصدرها `callTracer`.
+///
+/// المصدر: `eth/tracers/native/call.go` في go-ethereum — الحقل `Type vm.OpCode`
+/// يُسلسَل عبر `TypeString() = f.Type.String()`، و`OnEnter` موثَّق بأنه يُستدعى
+/// «via call, create or **selfdestruct**». أي أن `SELFDESTRUCT` نوع إطار فعلي
+/// وليس افتراضًا منّا.
+///
+/// `AUTHCALL` (EIP-3074) غير مضاف: لم يدخل mainnet.
+///
+/// ## حالة التحقق من كل نوع
+///
+/// | النوع | مُتحقَّق على mainnet |
+/// |---|---|
+/// | `CALL`, `STATICCALL`, `DELEGATECALL` | نعم — fixtures 0001/0002/0003 |
+/// | `CALLCODE`, `CREATE`, `CREATE2`, `SELFDESTRUCT` | **لا** — اختبارات بنيوية فقط |
+///
+/// الأنواع غير المُتحقَّقة تُحلَّل ويُشتق سياق تخزينها حسب الجدول أدناه، لكن
+/// **لا ادعاء بأن سلوكها صحيح على بيانات حقيقية** حتى تصل fixture لكل منها.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FrameKind {
     Call,
@@ -15,6 +33,7 @@ pub enum FrameKind {
     CallCode,
     Create,
     Create2,
+    SelfDestruct,
 }
 
 impl FrameKind {
@@ -23,9 +42,27 @@ impl FrameKind {
     /// هذه الدالة هي مصدر التمييز بين `address` و`code_address`. الخطأ فيها
     /// يُسند كل عمليات التخزين لعنوان الـimplementation بدل الـproxy، وهو
     /// أول مصدر false positives (docs/03 §4، وfixture 0002 بستة إطارات تثبته).
+    ///
+    /// نفس التعريف موجود في `alloy-rpc-types-trace`
+    /// (`matches!(self, DelegateCall | CallCode)`) — تأكيد مستقل للقاعدة.
     #[must_use]
     pub const fn borrows_caller_storage(self) -> bool {
         matches!(self, FrameKind::DelegateCall | FrameKind::CallCode)
+    }
+
+    /// هل يُنفَّذ كود داخل هذا الإطار؟
+    ///
+    /// `SELFDESTRUCT` إطار لا يُنفَّذ فيه كود: هو تحويل رصيد وحذف حساب.
+    /// معاملته كنداء عادي كانت ستجعل `code_address` هو المستفيد — عنوان
+    /// لا يُنفَّذ فيه شيء أصلًا.
+    #[must_use]
+    pub const fn executes_code(self) -> bool {
+        !matches!(self, FrameKind::SelfDestruct)
+    }
+
+    #[must_use]
+    pub const fn is_create(self) -> bool {
+        matches!(self, FrameKind::Create | FrameKind::Create2)
     }
 
     #[must_use]
@@ -37,6 +74,7 @@ impl FrameKind {
             FrameKind::CallCode => "CALLCODE",
             FrameKind::Create => "CREATE",
             FrameKind::Create2 => "CREATE2",
+            FrameKind::SelfDestruct => "SELFDESTRUCT",
         }
     }
 
@@ -50,8 +88,54 @@ impl FrameKind {
             "CALLCODE" => Some(FrameKind::CallCode),
             "CREATE" => Some(FrameKind::Create),
             "CREATE2" => Some(FrameKind::Create2),
+            "SELFDESTRUCT" => Some(FrameKind::SelfDestruct),
             _ => None,
         }
+    }
+
+    /// كل الأنواع — للاختبارات الشاملة وللتأكد من عدم نسيان نوع عند التوسعة.
+    #[must_use]
+    pub const fn all() -> [FrameKind; 7] {
+        [
+            FrameKind::Call,
+            FrameKind::StaticCall,
+            FrameKind::DelegateCall,
+            FrameKind::CallCode,
+            FrameKind::Create,
+            FrameKind::Create2,
+            FrameKind::SelfDestruct,
+        ]
+    }
+}
+
+/// من أين يأتي سياق التخزين والكود لكل نوع إطار.
+///
+/// نقطة القرار الوحيدة في المشروع كله لهذا الاشتقاق. تعديلها يغيّر معنى كل
+/// عملية تخزين لاحقة، فلا تُكرَّر في أي مكان آخر.
+///
+/// | النوع | `address` (سياق التخزين) | `code_address` (الكود المنفَّذ) |
+/// |---|---|---|
+/// | `CALL`, `STATICCALL` | `to` | `to` |
+/// | `CREATE`, `CREATE2` | `to` (العنوان الناتج) | `to` |
+/// | `DELEGATECALL`, `CALLCODE` | `from` | `to` |
+/// | `SELFDESTRUCT` | `from` (الحساب المحذوف) | لا يوجد |
+#[must_use]
+pub fn derive_storage_context(
+    kind: FrameKind,
+    from: Address,
+    to: Option<Address>,
+) -> (Address, Option<Address>) {
+    if !kind.executes_code() {
+        // لا كود يُنفَّذ؛ الحساب المعني هو المحذوف لا المستفيد.
+        return (from, None);
+    }
+    if kind.borrows_caller_storage() {
+        return (from, to);
+    }
+    match to {
+        Some(t) => (t, Some(t)),
+        // `CREATE` قبل معرفة العنوان الناتج: لا سياق تخزين معروف بعد.
+        None => (Address::ZERO, None),
     }
 }
 
