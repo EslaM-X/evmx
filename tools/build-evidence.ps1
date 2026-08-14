@@ -118,10 +118,10 @@ try {
         #
         # مسح الدليل كاملًا يجبر cargo على إعادة ترجمة سكربتات بناء الطرف
         # الثالث وتشغيلها، وسياسة Application Control على هذا الجهاز تحجب
-        # تنفيذ ملف جديد المحتوى فيفشل البناء مهما تكررت المحاولة (قيد
-        # مسجَّل في PROJECT_MAP). المسح الجزئي يعطي ما يهم فعلًا — إعادة بناء
-        # شفرتنا من مصدرها — ويترك الطرف الثالث من الكاش، وهو مثبَّت بـ
-        # Cargo.lock الداخل في بصمة المصدر أصلًا.
+        # تنفيذ ملف جديد المحتوى — **أحيانًا**. رُصد الحجب يسقط ثلاث محاولات
+        # متتالية في تشغيلة، ويغيب تمامًا في أخرى بالشروط نفسها. الوضع
+        # الافتراضي لا يعتمد على ذلك: يعيد بناء شفرتنا من مصدرها ويترك الطرف
+        # الثالث من الكاش، وهو مثبَّت بـCargo.lock الداخل في البصمة أصلًا.
         $clean = Invoke-Native -File 'cargo' -Arguments @('clean', '-p', 'evmx-core', '-p', 'evmx-trace', '-p', 'evmx-state')
         $rebuildScope = "crates المشروع فقط (cargo clean -p ×3، رمز الخروج $($clean.ExitCode))"
     }
@@ -178,6 +178,10 @@ try {
     $report += "المسار                  : $target"
     $report += "كان موجودًا قبل التشغيل؟ : $(if ($existedBefore) { 'نعم' } else { 'لا' })"
     $report += "أُعيد بناؤه من المصدر    : $rebuildScope"
+    $report += ''
+    $report += '## بصمة الأداة نفسها'
+    $report += "build-evidence.ps1      : $(Get-Sha256Hex -Bytes ([System.IO.File]::ReadAllBytes($MyInvocation.MyCommand.Path)))"
+    $report += "lib/canon-json.ps1      : $(Get-Sha256Hex -Bytes ([System.IO.File]::ReadAllBytes((Join-Path $scriptDir 'lib\canon-json.ps1'))))"
     $report += ''
     $report += '## بصمة شجرة المصدر'
     $report += "قبل البناء              : $($before.Digest)"
