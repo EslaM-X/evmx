@@ -84,7 +84,9 @@ components = ["rustfmt", "clippy"]
 
 ```text
 evmx-core
-  └── alloy-primitives, serde, thiserror
+  └── alloy-primitives, serde, serde_json, thiserror
+      ← serde_json للـtokenizer فقط (feature: unbounded_depth).
+        القواعد الصارمة والكتابة الـcanonical مكتوبة فوقه، لا به.
 
 evmx-rpc
   └── evmx-core

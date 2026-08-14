@@ -16,6 +16,11 @@ pub enum CanonError {
     #[error("عدد غير صحيح (عشري أو أسّي): {token}")]
     FloatNumber { token: String },
 
+    /// تعشيش أعمق من الحد. يُفحص **قبل** أي عمل تعاودي، فلا يصل المدخل
+    /// الخبيث إلى مسار يمكنه إسقاط المكدس (`docs/07 T-08` و`T-09`).
+    #[error("تعشيش JSON أعمق من الحد: {depth} > {limit}")]
+    NestingTooDeep { depth: usize, limit: usize },
+
     #[error("JSON غير صالح: {0}")]
     Malformed(String),
 }

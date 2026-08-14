@@ -53,9 +53,26 @@ impl JsonValue {
         }
     }
 
-    /// قراءة صارمة: ترفض المفاتيح المكررة والأعداد العشرية.
+    /// قراءة صارمة: ترفض المفاتيح المكررة والأعداد العشرية والتعشيش المفرط.
     pub fn parse_strict(text: &str) -> Result<JsonValue, CanonError> {
+        Self::parse_strict_with_nesting(text, MAX_NESTING)
+    }
+
+    /// نفس `parse_strict` بحدّ تعشيش صريح — للاختبارات وحالات خاصة.
+    pub fn parse_strict_with_nesting(text: &str, limit: usize) -> Result<JsonValue, CanonError> {
+        // الفحص **قبل** أي عمل تعاودي: مدخل بتعشيش خيالي يُرفض بمرور خطي
+        // واحد ولا يصل إلى مسار يستطيع إسقاط المكدس (`docs/07 T-08`).
+        let depth = max_nesting(text);
+        if depth > limit {
+            return Err(CanonError::NestingTooDeep { depth, limit });
+        }
         let mut de = serde_json::Deserializer::from_str(text);
+        // حدّ التعاود الافتراضي في `serde_json` هو 128 مستوى، أي ~63 إطارًا
+        // فقط بعد حساب مستويي الكائن والمصفوفة لكل إطار. عمق النداءات في
+        // EVM يصل إلى 1024، فكان الـparser يرفض traces مشروعة برسالة
+        // «JSON غير صالح» — عطل صحّة لا حدّ أمان. الحدّ الآن حدّنا، ومفحوص
+        // قبل التعاود لا أثناءه.
+        de.disable_recursion_limit();
         let value = JsonValue::deserialize(&mut de).map_err(|e| classify(&e))?;
         de.end().map_err(|e| CanonError::Malformed(e.to_string()))?;
         Ok(value)
@@ -68,6 +85,47 @@ impl JsonValue {
         write_canonical(self, &mut out);
         out
     }
+}
+
+/// أقصى تعشيش مسموح في مستند JSON.
+///
+/// عمق النداءات في EVM يبلغ 1024، وكل إطار في `callTracer` يضيف مستويين
+/// (كائن الإطار ثم مصفوفة `calls`)، أي ~2049 مستوى لأعمق trace ممكن.
+/// الحد هنا يتجاوز ذلك بهامش، ويبقى أصغر بكثير من أن يهدد المكدس.
+pub const MAX_NESTING: usize = 2400;
+
+/// أقصى تعشيش في النص، بمرور خطي واحد بلا تعاود.
+///
+/// واعٍ بالسلاسل: قوس داخل نص ليس تعشيشًا. لا يتحقق من صحة الـJSON — تلك
+/// وظيفة الـparser؛ هذا حارس يسبقه.
+#[must_use]
+pub fn max_nesting(text: &str) -> usize {
+    let (mut depth, mut max) = (0usize, 0usize);
+    let (mut in_string, mut escaped) = (false, false);
+    for b in text.bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > max {
+                    max = depth;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
 }
 
 /// أخطاء `serde_json` نصية؛ نعيد تصنيفها لأخطاء domain حتى لا يضيع سبب الرفض.

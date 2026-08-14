@@ -32,7 +32,12 @@ pub fn parse_call_tracer(raw: &str) -> Result<ExecutionTree, TraceError> {
     parse_call_tracer_value(&value)
 }
 
-pub fn parse_call_tracer_value(root: &JsonValue) -> Result<ExecutionTree, TraceError> {
+/// خاص بالـcrate عمدًا (F-2 في `docs/09`).
+///
+/// كان عامًّا بمبرر مستقبلي: `evmx-rpc` ستملك `JsonValue` مفكوكًا فتتجنّب
+/// إعادة التحليل. لكن `evmx-rpc` غير موجودة، فالمبرر افتراض لا حاجة.
+/// يُرفَع إلى `pub` عند ظهور مستهلك فعلي، لا قبله.
+fn parse_call_tracer_value(root: &JsonValue) -> Result<ExecutionTree, TraceError> {
     let mut frames = Vec::new();
     build(root, None, 0, &mut frames)?;
     Ok(ExecutionTree { frames, root: 0 })
