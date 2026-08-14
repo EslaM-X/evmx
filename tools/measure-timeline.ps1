@@ -14,12 +14,19 @@
       powershell -File tools\measure-timeline.ps1 -OutFile report.txt
 #>
 [CmdletBinding()]
-param([string]$OutFile)
+param(
+    [string]$OutFile,
+    # F-i: عنوان الإطار الجذري **مدخَل**. يُشتق من `tx.to` عند غيابه، ويفشل
+    # صراحةً إن كان `to = null` (معاملة إنشاء عقد) بدل أن يخمّن.
+    [string]$RootAddress,
+    # لتوجيه الأداة إلى أدلة مُصنَّعة عند اختبار الحرّاس. لا يمسّ المجمَّدة.
+    [string]$FixturesDir
+)
 
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo      = Split-Path -Parent $scriptDir
-$fixtures  = Join-Path $repo 'tests\fixtures\tx'
+$fixtures  = if ($FixturesDir) { $FixturesDir } else { Join-Path $repo 'tests\fixtures\tx' }
 
 $out = New-Object System.Collections.Generic.List[string]
 function Emit { param([string]$Line = '') ; $out.Add($Line) ; Write-Host $Line }
@@ -56,7 +63,11 @@ function Get-Hex {
 function Get-AddrFromWord { param([string]$Word) Get-Hex -Word $Word -Width 40 }
 function Get-Slot         { param([string]$Word) Get-Hex -Word $Word -Width 64 }
 
-$names = @('0001-simple-transfer', '0002-nested-defi', '0003-large-trace', '0004-nested-revert')
+$names = if ($FixturesDir) {
+    @(Get-ChildItem -Path $fixtures -Directory | Sort-Object Name | ForEach-Object { $_.Name })
+} else {
+    @('0001-simple-transfer', '0002-nested-defi', '0003-large-trace', '0004-nested-revert')
+}
 $data  = @{}
 
 foreach ($n in $names) {
@@ -158,18 +169,24 @@ foreach ($n in $names) {
     $d = $data[$n]; $steps = $d.Steps
     if (-not $steps.Count) { Emit "$n : صفر خطوة — لا شيء يُعاد بناؤه"; continue }
 
-    $root = $d.S1.to.ToLower()
+    $root = if ($RootAddress) { $RootAddress.ToLower() }
+            elseif ($null -ne $d.S1.to -and $d.S1.to -is [string]) { $d.S1.to.ToLower() }
+            else { throw ("$n : الحقل tx.to غائب أو null — معاملة إنشاء عقد على الأرجح. " +
+                          'عنوان الإطار الجذري لا يُخمَّن؛ يُمرَّر بـ-RootAddress (F-i).') }
     $frames  = New-Object System.Collections.ArrayList
     [void]$frames.Add(@($root, $root))
     $pending = $null
     $writers = @{}
     $events  = New-Object System.Collections.ArrayList
-    # CREATE/CREATE2 ترفع العمق مثل النداء، والمنهج هنا **لا يعالجها**:
-    # المستدعى لا يُقرأ من المكدس بل يُشتق من العنوان والنونس. وجودها يجعل
-    # مكدس الإطارات ينزلق فتُنسب العمليات إلى العنوان الخطأ بصمت.
-    # صفر حالة في أدلتنا الأربع، فالمسار **غير مُختبَر في حالة إطلاقه**.
-    # يُعدّ ويُعلَن، ولا يُخمَّن.
-    $creates = 0
+    # F-h — CREATE/CREATE2 **توقف الأداة**، ولا تُحذّر فقط.
+    #
+    # الاثنتان ترفعان العمق مثل النداء، وعنوان العقد المُنشأ **لا يُقرأ من
+    # المكدس**: عنوان `CREATE` يُشتق من المُنشئ وnonce، و`CREATE2` من
+    # المُنشئ وsalt وhash(init_code). فيلزم المنهجَ اشتقاقٌ لا يملكه، ومكدس
+    # الإطارات ينزلق فتُنسب العمليات إلى عنوان خطأ.
+    #
+    # تحذير مع مواصلة الإنتاج يترك مخرَجًا يستطيع قارئ أن يعامله بيانات
+    # صحيحة. الفشل لا يترك ذلك.
 
     foreach ($s in $steps) {
         while ($frames.Count -gt $s.depth) { $frames.RemoveAt($frames.Count - 1) }
@@ -195,7 +212,11 @@ foreach ($n in $names) {
             'SLOAD' {
                 [void]$events.Add(@('SLOAD', $cur[0], (Get-Slot $s.stack[-1])))
             }
-            { $_ -in 'CREATE', 'CREATE2' } { $creates++ }
+            { $_ -in 'CREATE', 'CREATE2' } {
+                throw ("$n : عملية $($s.op) عند الخطوة $($steps.IndexOf($s)) — " +
+                       'المنهج لا يشتق عنوان العقد المُنشأ، وإعادة البناء بعدها تنسب ' +
+                       'العمليات إلى عنوان خطأ. الأداة تتوقف ولا تنتج مخرَجًا ناقصًا (F-h).')
+            }
         }
     }
 
@@ -207,9 +228,6 @@ foreach ($n in $names) {
     $only6 = @($recon | Where-Object { $postStorage -notcontains $_ })
 
     Emit "$n"
-    if ($creates -gt 0) {
-        Emit ("    ** {0} عملية CREATE — المنهج لا يعالجها، وإعادة البناء أدناه **غير موثوقة** **" -f $creates)
-    }
     Emit ("    حسابات كتبت storage — من S6 : {0}" -f $recon.Count)
     Emit ("    حسابات لها storage في post   : {0}" -f $postStorage.Count)
     if ($only6.Count) {
