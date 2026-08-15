@@ -1,0 +1,156 @@
+{
+    "fixture":  "0003-large-trace",
+    "method":  "debug_traceTransaction",
+    "tracer":  "prestateTracer",
+    "diff_mode":  false,
+    "tx_index":  55,
+    "prior_transactions":  55,
+    "coinbase":  "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
+    "entries":  [
+                    {
+                        "address":  "0x000000000004444c5dc75cb358380d2e3de08a90",
+                        "touched_by_count":  4,
+                        "touched_by":  [
+                                           21,
+                                           27,
+                                           28,
+                                           35
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x000000000022d473030f116ddee9f6b43ac78ba3",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
+                        "touched_by_count":  55,
+                        "touched_by":  [
+                                           0,
+                                           1,
+                                           2,
+                                           3,
+                                           4,
+                                           5,
+                                           6,
+                                           7,
+                                           8,
+                                           9,
+                                           10,
+                                           11,
+                                           12,
+                                           13,
+                                           14,
+                                           15,
+                                           16,
+                                           17,
+                                           18,
+                                           19,
+                                           20,
+                                           21,
+                                           22,
+                                           23,
+                                           24,
+                                           25,
+                                           26,
+                                           27,
+                                           28,
+                                           29,
+                                           30,
+                                           31,
+                                           32,
+                                           33,
+                                           34,
+                                           35,
+                                           36,
+                                           37,
+                                           38,
+                                           39,
+                                           40,
+                                           41,
+                                           42,
+                                           43,
+                                           44,
+                                           45,
+                                           46,
+                                           47,
+                                           48,
+                                           49,
+                                           50,
+                                           51,
+                                           52,
+                                           53,
+                                           54
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  true
+                    },
+                    {
+                        "address":  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
+                        "touched_by_count":  1,
+                        "touched_by":  [
+                                           25
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xa67d7eb4dc68fa6ce8e34ef8cadaf075b9893fbb",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+                        "touched_by_count":  4,
+                        "touched_by":  [
+                                           25,
+                                           27,
+                                           28,
+                                           48
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xdac17f958d2ee523a2206206994597c13d831ec7",
+                        "touched_by_count":  14,
+                        "touched_by":  [
+                                           0,
+                                           8,
+                                           9,
+                                           22,
+                                           30,
+                                           31,
+                                           32,
+                                           33,
+                                           37,
+                                           39,
+                                           40,
+                                           45,
+                                           46,
+                                           47
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    }
+                ]
+}

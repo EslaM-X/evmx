@@ -1,0 +1,60 @@
+{
+    "fixture":  "0003-large-trace",
+    "methods":  [
+                    "eth_getBalance",
+                    "eth_getTransactionCount"
+                ],
+    "block":  25748699,
+    "block_hex":  "0x188e4db",
+    "coinbase":  "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
+    "entries":  [
+                    {
+                        "address":  "0x000000000004444c5dc75cb358380d2e3de08a90",
+                        "balance":  "0x9f2a48bd5eb9f4da8b1",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x000000000022d473030f116ddee9f6b43ac78ba3",
+                        "balance":  "0x0",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
+                        "balance":  "0x55f9a4101f8f37e4",
+                        "transaction_count":  "0x55b5f4",
+                        "is_coinbase":  true
+                    },
+                    {
+                        "address":  "0x4c9edd5852cd905f086c759e8383e09bff1e68b3",
+                        "balance":  "0x0",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xa67d7eb4dc68fa6ce8e34ef8cadaf075b9893fbb",
+                        "balance":  "0xa9e1074d827cb6dc",
+                        "transaction_count":  "0x4a41e",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+                        "balance":  "0x1da1093009862d86be0d6",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xc7bbec68d12a0d1830360f8ec58fa599ba1b0e9b",
+                        "balance":  "0x0",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xdac17f958d2ee523a2206206994597c13d831ec7",
+                        "balance":  "0x2a",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    }
+                ]
+}

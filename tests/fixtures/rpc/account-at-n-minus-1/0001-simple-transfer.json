@@ -1,0 +1,30 @@
+{
+    "fixture":  "0001-simple-transfer",
+    "methods":  [
+                    "eth_getBalance",
+                    "eth_getTransactionCount"
+                ],
+    "block":  25748685,
+    "block_hex":  "0x188e4cd",
+    "coinbase":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+    "entries":  [
+                    {
+                        "address":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+                        "balance":  "0x5c252aff1c9ce840",
+                        "transaction_count":  "0xca428",
+                        "is_coinbase":  true
+                    },
+                    {
+                        "address":  "0x4d4bba5dd6e83c02a3bafad4c3ea7f6f65d78155",
+                        "balance":  "0xf38595fb7216",
+                        "transaction_count":  "0xc6",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xb42f812a44c22cc6b861478900401ee759ebead6",
+                        "balance":  "0x7d2489e73fd04c9e",
+                        "transaction_count":  "0xa79bc",
+                        "is_coinbase":  false
+                    }
+                ]
+}

@@ -1,0 +1,48 @@
+{
+    "schema":  "1",
+    "note":  "Per account in prestate.pre: was it touched by an EARLIER transaction in the same block? Measured with prestateTracer diffMode=false over transactions 0..txIndex-1. When the condition fails, prestate.pre and getBalance(N-1) answer different questions - a mismatch is NOT an evidence conflict.",
+    "method":  "debug_traceTransaction",
+    "provider":  {
+                     "name":  "tenderly",
+                     "endpoint_host":  "mainnet.gateway.tenderly.co"
+                 },
+    "hash_alg":  "sha256",
+    "fixtures":  [
+                     {
+                         "fixture":  "0001-simple-transfer",
+                         "tx_index":  6,
+                         "prior_scanned":  6,
+                         "accounts":  3,
+                         "condition_holds":  2,
+                         "stored_as":  "0001-simple-transfer.json",
+                         "raw_sha256":  "0x3650272f00cf5d76641298fd48ae4f6bd7e5805308201c2c9972697494ff1821"
+                     },
+                     {
+                         "fixture":  "0002-nested-defi",
+                         "tx_index":  70,
+                         "prior_scanned":  70,
+                         "accounts":  5,
+                         "condition_holds":  4,
+                         "stored_as":  "0002-nested-defi.json",
+                         "raw_sha256":  "0xeb30f7db839f34674d4db4ba19673b921724ddb7189d3a1730ff6901cf2b7ec9"
+                     },
+                     {
+                         "fixture":  "0003-large-trace",
+                         "tx_index":  55,
+                         "prior_scanned":  55,
+                         "accounts":  8,
+                         "condition_holds":  3,
+                         "stored_as":  "0003-large-trace.json",
+                         "raw_sha256":  "0x7074d19c3d5c8aed653c119dc80a00177c5f27f6ac71fcb1347df9f55f707a0f"
+                     },
+                     {
+                         "fixture":  "0004-nested-revert",
+                         "tx_index":  349,
+                         "prior_scanned":  349,
+                         "accounts":  3,
+                         "condition_holds":  2,
+                         "stored_as":  "0004-nested-revert.json",
+                         "raw_sha256":  "0x1e56cfd23c92211507c0083e052abf5f2b6af7b5199a488a70398148bfe0fa67"
+                     }
+                 ]
+}

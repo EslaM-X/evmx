@@ -1,0 +1,43 @@
+{
+    "fixture":  "0001-simple-transfer",
+    "method":  "debug_traceTransaction",
+    "tracer":  "prestateTracer",
+    "diff_mode":  false,
+    "tx_index":  6,
+    "prior_transactions":  6,
+    "coinbase":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+    "entries":  [
+                    {
+                        "address":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+                        "touched_by_count":  6,
+                        "touched_by":  [
+                                           0,
+                                           1,
+                                           2,
+                                           3,
+                                           4,
+                                           5
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  true
+                    },
+                    {
+                        "address":  "0x4d4bba5dd6e83c02a3bafad4c3ea7f6f65d78155",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xb42f812a44c22cc6b861478900401ee759ebead6",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    }
+                ]
+}

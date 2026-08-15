@@ -1,0 +1,30 @@
+{
+    "fixture":  "0004-nested-revert",
+    "methods":  [
+                    "eth_getBalance",
+                    "eth_getTransactionCount"
+                ],
+    "block":  25750413,
+    "block_hex":  "0x188eb8d",
+    "coinbase":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+    "entries":  [
+                    {
+                        "address":  "0x1e2b35d80caf1057ec93ad254f48b9ea5198caa1",
+                        "balance":  "0x10f7341f20",
+                        "transaction_count":  "0x81",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+                        "balance":  "0x697e4a62097e757c",
+                        "transaction_count":  "0xca6a6",
+                        "is_coinbase":  true
+                    },
+                    {
+                        "address":  "0x8863786bebe8eb9659df00b49f8f1eeec7e2c8c1",
+                        "balance":  "0xd3071cca6453247",
+                        "transaction_count":  "0x34663",
+                        "is_coinbase":  false
+                    }
+                ]
+}

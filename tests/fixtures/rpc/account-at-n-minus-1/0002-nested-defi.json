@@ -1,0 +1,42 @@
+{
+    "fixture":  "0002-nested-defi",
+    "methods":  [
+                    "eth_getBalance",
+                    "eth_getTransactionCount"
+                ],
+    "block":  25748712,
+    "block_hex":  "0x188e4e8",
+    "coinbase":  "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
+    "entries":  [
+                    {
+                        "address":  "0x1f2f10d1c40777ae1da742455c65828ff36df387",
+                        "balance":  "0x6bcbe6f571b19",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x7adbfd873084db714a57ed648ee69aa4627cb998",
+                        "balance":  "0x0",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+                        "balance":  "0x0",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xae2fc483527b8ef99eb5d9b44875f005ba1fae13",
+                        "balance":  "0x3ba289a7d5ea3d7ec",
+                        "transaction_count":  "0x63314e",
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xd227d3d4602f4037839fff79dc5fd80e9cc45b4e",
+                        "balance":  "0x0",
+                        "transaction_count":  "0x1",
+                        "is_coinbase":  false
+                    }
+                ]
+}
