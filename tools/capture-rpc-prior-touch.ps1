@@ -38,7 +38,8 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $OutDir) {
-    $OutDir = Join-Path $RepoRoot 'tests/fixtures/rpc\prior-touch-in-block'
+    $leaf = if ($Scan -eq 'Later') { 'later-touch-in-block' } else { 'prior-touch-in-block' }
+    $OutDir = Join-Path $RepoRoot (Join-Path 'tests/fixtures/rpc' $leaf)
 }
 if (-not $CacheDir) {
     $CacheDir = Join-Path $env:TEMP 'evmx-trace-cache'

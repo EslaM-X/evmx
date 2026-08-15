@@ -1,0 +1,62 @@
+{
+    "fixture":  "0004-nested-revert",
+    "method":  "debug_traceTransaction",
+    "tracer":  "prestateTracer",
+    "diff_mode":  false,
+    "scan":  "Later",
+    "tx_index":  349,
+    "scanned_transactions":  24,
+    "coinbase":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+    "entries":  [
+                    {
+                        "address":  "0x1e2b35d80caf1057ec93ad254f48b9ea5198caa1",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x396343362be2a4da1ce0c1c210945346fb82aa49",
+                        "touched_by_count":  24,
+                        "touched_by":  [
+                                           350,
+                                           351,
+                                           352,
+                                           353,
+                                           354,
+                                           355,
+                                           356,
+                                           357,
+                                           358,
+                                           359,
+                                           360,
+                                           361,
+                                           362,
+                                           363,
+                                           364,
+                                           365,
+                                           366,
+                                           367,
+                                           368,
+                                           369,
+                                           370,
+                                           371,
+                                           372,
+                                           373
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  true
+                    },
+                    {
+                        "address":  "0x8863786bebe8eb9659df00b49f8f1eeec7e2c8c1",
+                        "touched_by_count":  0,
+                        "touched_by":  [
+
+                                       ],
+                        "condition_holds":  true,
+                        "is_coinbase":  false
+                    }
+                ]
+}

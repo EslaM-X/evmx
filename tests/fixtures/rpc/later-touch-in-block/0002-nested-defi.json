@@ -1,0 +1,66 @@
+{
+    "fixture":  "0002-nested-defi",
+    "method":  "debug_traceTransaction",
+    "tracer":  "prestateTracer",
+    "diff_mode":  false,
+    "scan":  "Later",
+    "tx_index":  70,
+    "scanned_transactions":  68,
+    "coinbase":  "0x4838b106fce9647bdf1e7877bf73ce8b0bad5f97",
+    "entries":  [
+                    {
+                        "address":  "0x1f2f10d1c40777ae1da742455c65828ff36df387",
+                        "touched_by_count":  1,
+                        "touched_by":  [
+                                           72
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0x7adbfd873084db714a57ed648ee69aa4627cb998",
+                        "touched_by_count":  2,
+                        "touched_by":  [
+                                           71,
+                                           72
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+                        "touched_by_count":  8,
+                        "touched_by":  [
+                                           71,
+                                           72,
+                                           78,
+                                           83,
+                                           104,
+                                           109,
+                                           127,
+                                           132
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xae2fc483527b8ef99eb5d9b44875f005ba1fae13",
+                        "touched_by_count":  1,
+                        "touched_by":  [
+                                           72
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    },
+                    {
+                        "address":  "0xd227d3d4602f4037839fff79dc5fd80e9cc45b4e",
+                        "touched_by_count":  2,
+                        "touched_by":  [
+                                           71,
+                                           72
+                                       ],
+                        "condition_holds":  false,
+                        "is_coinbase":  false
+                    }
+                ]
+}
