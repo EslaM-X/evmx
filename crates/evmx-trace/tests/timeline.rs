@@ -13,7 +13,8 @@
 
 use evmx_core::Address;
 use evmx_trace::timeline::{
-    AccessKind, CallKind, ExitOutcome, TimelineError, TimelineProducer, timeline_from_struct_logs,
+    AccessKind, CallKind, Determination, ExitOutcome, TimelineError, TimelineProducer,
+    timeline_from_struct_logs,
 };
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -377,4 +378,103 @@ fn the_root_address_is_an_input_not_a_derivation() {
     assert_eq!(first_addr(a), a, "النسب إلى الجذر الممرَّر");
     assert_eq!(first_addr(b), b);
     assert_ne!(first_addr(a), first_addr(b), "الجذر مدخَل حقيقي لا زينة");
+}
+
+/// **`F-b` و`F-c` — الجواب الثنائي مستحيل على أدلتنا، لا نظريًا.**
+///
+/// كل كتابة في الأدلة الثلاث ذات الخطوات، مصنَّفة بثلاث حالات. الأرقام قيست
+/// قبل كتابة هذا الاختبار بسكربت مستقل، ثم أُعيد إنتاجها هنا.
+#[test]
+fn effective_change_is_three_valued_on_real_evidence() {
+    let mut changed = 0usize;
+    let mut unchanged = 0usize;
+    let mut undetermined = 0usize;
+
+    for name in ["0002-nested-defi", "0003-large-trace", "0004-nested-revert"] {
+        for event in build(name).events {
+            match event.kind.effective_change() {
+                Some(Determination::Changed) => changed += 1,
+                Some(Determination::Unchanged) => unchanged += 1,
+                Some(Determination::Undetermined) => undetermined += 1,
+                None => {}
+            }
+        }
+    }
+
+    assert_eq!(changed, 50, "تغيّرت فعلًا");
+    assert_eq!(
+        unchanged, 3,
+        "كُتبت القيمة الموجودة — R5 البنيوي يتحقق بلا أثر"
+    );
+    assert_eq!(undetermined, 4, "لا سابق معروف — لا نفي ولا إثبات");
+    assert_eq!(changed + unchanged + undetermined, 57);
+}
+
+/// ما ليس كتابةً لا جواب له — والدالة تقول ذلك بدل أن تخترع واحدًا.
+#[test]
+fn non_writes_have_no_effective_change() {
+    let t = build("0002-nested-defi");
+    let reads = t
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind, AccessKind::SLoad { .. }))
+        .count();
+    assert!(reads > 0, "قراءات مرصودة");
+    assert!(
+        t.events
+            .iter()
+            .filter(|e| !matches!(e.kind, AccessKind::SStore { .. }))
+            .all(|e| e.kind.effective_change().is_none())
+    );
+}
+
+/// **الحالة غير المحسومة تُحسم بمصدر ثانٍ، لا بترجيح داخل التتبّع.**
+///
+/// الحساب `0xb92fe925…` في `0003` يكتب مرتين في الـslot نفسه:
+///
+/// | الخطوة | السابقة | الجديدة | الحكم |
+/// |---|---|---|---|
+/// | 6754 | **غير معروفة** | `…c9f26e68…` | `Undetermined` |
+/// | 25936 | `…c9f26e68…` | **صفر** | `Changed` |
+///
+/// وبينهما `SLOAD` عند 25924 يقرأ ما كُتب. أي أن الكتابتين **مؤثّرتان**،
+/// وصافيهما عبر المعاملة صفر — ولذلك يغيب الحساب عن `pre` و`post` معًا.
+///
+/// التتبّع وحده لا يحسم الأولى؛ و`prestateTracer` يحسم **الصافي** ولا يحسم
+/// كل كتابة على حدة. مصدران، وكلٌّ يجيب عن سؤال غير الذي يجيب عنه الآخر.
+#[test]
+fn undetermined_writes_are_resolved_by_a_second_source_not_by_guessing() {
+    let t = build("0003-large-trace");
+    let target: Address = "0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f"
+        .parse()
+        .unwrap();
+
+    let verdicts: Vec<_> = t
+        .events
+        .iter()
+        .filter(|e| matches!(&e.kind, AccessKind::SStore { addr, .. } if *addr == target))
+        .filter_map(|e| e.kind.effective_change())
+        .collect();
+    assert_eq!(
+        verdicts,
+        vec![Determination::Undetermined, Determination::Changed],
+        "الأولى بلا سابق، والثانية تصفير معروف السابق"
+    );
+
+    // والثانية تكتب صفرًا — وهو ما يجعل الصافي صفرًا مع سابق مجهول.
+    let last_new = t
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AccessKind::SStore { addr, new, .. } if *addr == target => Some(*new),
+            _ => None,
+        })
+        .next_back()
+        .unwrap();
+    assert!(last_new.is_zero(), "الكتابة الأخيرة تصفير");
+
+    // والمصدر الثاني يحسم الصافي: الحساب غائب عن الجانبين.
+    let s5 = source("0003-large-trace", "S5.raw");
+    let key = format!("{target:?}");
+    assert!(s5["pre"].get(&key).is_none() && s5["post"].get(&key).is_none());
 }
