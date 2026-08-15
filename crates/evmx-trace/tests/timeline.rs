@@ -478,3 +478,110 @@ fn undetermined_writes_are_resolved_by_a_second_source_not_by_guessing() {
     let key = format!("{target:?}");
     assert!(s5["pre"].get(&key).is_none() && s5["post"].get(&key).is_none());
 }
+
+// ═══════════════════════════════════════════ F-d — سياسة الحقول
+
+/// **`F-d` على دليل حقيقي**: `0002` بلا حقل `refund` إطلاقًا، وتُبنى.
+///
+/// `docs/12 §T-2` قاس التباين: `refund` غائب تمامًا عن `0002`، وحاضر في كل
+/// خطوات `0004`. قارئ يشترطه ينكسر على واحد منهما. الاختبار يتحقق من الغياب
+/// **من المصدر** ثم يبني، فلا يمر لسبب آخر.
+#[test]
+fn optional_fields_are_optional_on_real_evidence() {
+    let raw = struct_logs("0002-nested-defi");
+    let doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let with_refund = doc["structLogs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s.get("refund").is_some())
+        .count();
+    assert_eq!(with_refund, 0, "شرط الاختبار: 0002 بلا refund");
+
+    let t = build("0002-nested-defi");
+    assert_eq!(t.steps, 13_135, "وتُبنى رغم ذلك");
+
+    // وفي 0004 الحقل حاضر في كل خطوة — والبناء لا يتأثر في الاتجاهين.
+    let other: serde_json::Value =
+        serde_json::from_str(&struct_logs("0004-nested-revert")).unwrap();
+    let all = other["structLogs"].as_array().unwrap();
+    assert_eq!(
+        all.iter().filter(|s| s.get("refund").is_some()).count(),
+        all.len(),
+        "شرط الاختبار: 0004 كلها refund"
+    );
+    assert_eq!(build("0004-nested-revert").steps, 1_125);
+}
+
+/// وكل حقل إلزامي غائب يوقف القراءة **باسمه**، لا برسالة عامة.
+#[test]
+fn each_required_field_is_named_when_missing() {
+    const FULL: [(&str, &str); 4] = [
+        ("pc", r#""pc":0,"#),
+        ("op", r#""op":"STOP","#),
+        ("depth", r#""depth":1,"#),
+        ("stack", r#""stack":[],"#),
+    ];
+    for (name, _) in FULL {
+        let body: String = FULL
+            .iter()
+            .filter(|(k, _)| *k != name)
+            .map(|(_, frag)| *frag)
+            .collect();
+        let raw = format!(
+            r#"{{"structLogs":[{{{}"gas":1,"gasCost":1}}],"gas":1,"failed":false,"returnValue":"0x"}}"#,
+            body
+        );
+        match timeline_from_struct_logs(&raw, any_address(), STEP_LIMIT) {
+            Err(TimelineError::MalformedStep { field, step }) => {
+                assert_eq!(field, name, "الحقل الغائب يُسمّى");
+                assert_eq!(step, 0);
+            }
+            other => panic!("{name}: متوقَّع توقفًا مسمّى، وُجد {other:?}"),
+        }
+    }
+}
+
+/// وشكل غير مرصود لحقل مرصود يوقف القراءة كذلك — `depth` سلسلة لا عددًا.
+#[test]
+fn an_unobserved_field_shape_stops_the_read() {
+    let raw = r#"{"structLogs":[{"pc":0,"op":"STOP","depth":"1","stack":[]}],
+                  "gas":1,"failed":false,"returnValue":"0x"}"#;
+    assert!(matches!(
+        timeline_from_struct_logs(raw, any_address(), STEP_LIMIT),
+        Err(TimelineError::MalformedStep { field: "depth", .. })
+    ));
+}
+
+/// **لكن حقلًا زائدًا لا يوقفها.** الدالة تستخرج ما تحتاجه ولا تنمذج الخطوة،
+/// فرفض المجهول يكسر القراءة على أول client يضيف حقلًا (`D-26`).
+#[test]
+fn an_unknown_extra_field_is_tolerated() {
+    let raw = r#"{"structLogs":[{"pc":0,"op":"STOP","depth":1,"stack":[],
+                  "someFutureField":{"a":1},"refund":7}],
+                  "gas":1,"failed":false,"returnValue":"0x"}"#;
+    let t = timeline_from_struct_logs(raw, any_address(), STEP_LIMIT).unwrap();
+    assert_eq!(t.steps, 1);
+}
+
+/// و`storage` إلزامي **على عمليات التخزين وحدها**: قراءة بلا الحقل تُرفض.
+#[test]
+fn storage_is_required_only_where_it_was_measured() {
+    const SLOT: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+    let without = format!(
+        r#"{{"structLogs":[{{"pc":0,"op":"SLOAD","depth":1,"stack":["{SLOT}"]}}],
+            "gas":1,"failed":false,"returnValue":"0x"}}"#
+    );
+    assert!(matches!(
+        timeline_from_struct_logs(&without, any_address(), STEP_LIMIT),
+        Err(TimelineError::MalformedStep {
+            field: "storage",
+            ..
+        })
+    ));
+
+    // وعملية ليست تخزينًا لا تشترطه.
+    let plain = r#"{"structLogs":[{"pc":0,"op":"ADD","depth":1,"stack":[]}],
+                    "gas":1,"failed":false,"returnValue":"0x"}"#;
+    assert!(timeline_from_struct_logs(plain, any_address(), STEP_LIMIT).is_ok());
+}

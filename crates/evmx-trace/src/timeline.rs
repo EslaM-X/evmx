@@ -186,6 +186,18 @@ pub enum TimelineError {
     MalformedStep { step: usize, field: &'static str },
 }
 
+/// # سياسة الحقول (`F-d`)
+///
+/// | الحقل | الحال | السند |
+/// |---|---|---|
+/// | `pc` · `op` · `depth` · `stack` | **إلزامية**، وغيابها يوقف القراءة | حاضرة في 41,751 خطوة من 41,751 |
+/// | `storage` | إلزامية **على عمليات التخزين وحدها** | تظهر عليها بالضبط: 129 · 76 · 1 |
+/// | `refund` · `gas` · `gasCost` · `memory` | **لا تُقرأ إطلاقًا** | `refund` غائب تمامًا عن `0002` وحاضر في كل خطوات `0004` |
+///
+/// وحقل غير مرصود يظهر في خطوة **لا يوقف القراءة**: هذه الدالة **تستخرج** ما
+/// تحتاجه ولا تنمذج الخطوة كاملة، فرفض المجهول هنا يكسر القراءة على أول
+/// client يضيف حقلًا. نفس التمييز في `D-26`.
+///
 /// يبني الـtimeline من حمولة `debug_traceTransaction` بـ`structLogs`.
 ///
 /// `root` هو عنوان الإطار الجذري — **مدخَل** لا مشتق (`F-i`).
@@ -270,7 +282,16 @@ impl Builder {
     fn consume(&mut self, index: usize, step: &JsonValue) -> Result<(), TimelineError> {
         let depth = u64_field(step, "depth", index)? as usize;
         let op = str_field(step, "op", index)?.to_owned();
-        let pc = step.get("pc").and_then(number_of).map(|v| v as u32);
+        // `pc` و`stack` **إلزاميان لكل خطوة**: كلاهما حاضر في 41,751 من
+        // 41,751 عبر الأدلة الأربع. قراءتهما عند الحاجة فقط تساهلٌ لا يسنده
+        // قياس — خطوة بلا مكدس كانت تمر ما دام opcodeها لا يقرؤه (`F-d`).
+        let pc = u64_field(step, "pc", index)? as u32;
+        if !matches!(step.get("stack"), Some(JsonValue::Array(_))) {
+            return Err(TimelineError::MalformedStep {
+                step: index,
+                field: "stack",
+            });
+        }
 
         // هبوط العمق ⇒ خروج إطار أو أكثر.
         while self.stack.len() > depth.max(1) {
@@ -328,7 +349,7 @@ impl Builder {
                 self.events.push(AccessEvent {
                     seq: index as u32,
                     frame: current.id,
-                    pc,
+                    pc: Some(pc),
                     kind: AccessKind::SLoad {
                         addr: current.storage,
                         slot,
@@ -343,7 +364,7 @@ impl Builder {
                 self.events.push(AccessEvent {
                     seq: index as u32,
                     frame: current.id,
-                    pc,
+                    pc: Some(pc),
                     kind: AccessKind::SStore {
                         addr: current.storage,
                         slot,
