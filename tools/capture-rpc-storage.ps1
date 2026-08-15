@@ -36,8 +36,7 @@ if (-not $RepoRoot) {
 }
 if (-not $OutDir) {
     $leaf = if ($Side -eq 'Post') { 'storage-at-n' } else { 'storage-at-n-minus-1' }
-    $OutDir = Join-Path $RepoRoot (Join-Path 'testsfixtures
-pc' $leaf)
+    $OutDir = Join-Path $RepoRoot (Join-Path 'tests/fixtures/rpc' $leaf)
 }
 
 # ── المفتاح: من البيئة وحدها ──────────────────────────────────────────────

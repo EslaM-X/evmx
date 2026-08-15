@@ -34,8 +34,7 @@ $sideKey = $Side.ToLowerInvariant()
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $OutDir) {
     $leaf = if ($Side -eq 'Post') { 'account-at-n' } else { 'account-at-n-minus-1' }
-    $OutDir = Join-Path $RepoRoot (Join-Path 'testsfixtures
-pc' $leaf)
+    $OutDir = Join-Path $RepoRoot (Join-Path 'tests/fixtures/rpc' $leaf)
 }
 
 . (Join-Path $PSScriptRoot 'lib/rpc-capture.ps1')

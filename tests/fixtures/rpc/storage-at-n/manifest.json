@@ -1,0 +1,28 @@
+{
+    "schema":  "1",
+    "note":  "eth_getStorageAt at N-1 for every slot in prestate.pre. Provider name and endpoint host only; the access key is NEVER stored.",
+    "method":  "eth_getStorageAt",
+    "provider":  {
+                     "name":  "tenderly",
+                     "endpoint_host":  "mainnet.gateway.tenderly.co"
+                 },
+    "hash_alg":  "sha256",
+    "fixtures":  [
+                     {
+                         "fixture":  "0002-nested-defi",
+                         "block_n":  25748713,
+                         "block_queried":  25748713,
+                         "slots":  17,
+                         "stored_as":  "0002-nested-defi.json",
+                         "raw_sha256":  "0x0da47aa41e17c64973ace1962aa86df80bec8de7f31e15fb617e606fdfa75a79"
+                     },
+                     {
+                         "fixture":  "0003-large-trace",
+                         "block_n":  25748700,
+                         "block_queried":  25748700,
+                         "slots":  13,
+                         "stored_as":  "0003-large-trace.json",
+                         "raw_sha256":  "0x6aff03f62ad2b77c6a5f7ff92e4a3ca9ac5eed3eb18a5e35be5052e4aa373bff"
+                     }
+                 ]
+}

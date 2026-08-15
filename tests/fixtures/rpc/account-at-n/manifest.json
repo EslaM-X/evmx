@@ -1,0 +1,47 @@
+{
+    "schema":  "1",
+    "note":  "eth_getBalance and eth_getTransactionCount at N-1 for every account in prestate.pre. Provider name and endpoint host only; the access key is NEVER stored. Comparison validity per account is NOT decided here - see docs/16.",
+    "methods":  [
+                    "eth_getBalance",
+                    "eth_getTransactionCount"
+                ],
+    "provider":  {
+                     "name":  "tenderly",
+                     "endpoint_host":  "mainnet.gateway.tenderly.co"
+                 },
+    "hash_alg":  "sha256",
+    "fixtures":  [
+                     {
+                         "fixture":  "0001-simple-transfer",
+                         "block_n":  25748686,
+                         "block_queried":  25748686,
+                         "accounts":  3,
+                         "stored_as":  "0001-simple-transfer.json",
+                         "raw_sha256":  "0x8f402512c1c50ce9f9a879158509bc150c06dc766ea6731d63fd25f34b6935b3"
+                     },
+                     {
+                         "fixture":  "0002-nested-defi",
+                         "block_n":  25748713,
+                         "block_queried":  25748713,
+                         "accounts":  5,
+                         "stored_as":  "0002-nested-defi.json",
+                         "raw_sha256":  "0x092bdb431f2b33dd6b9c5f65f364ccba9d1d3c93cb6cddda37dce718ad714f95"
+                     },
+                     {
+                         "fixture":  "0003-large-trace",
+                         "block_n":  25748700,
+                         "block_queried":  25748700,
+                         "accounts":  9,
+                         "stored_as":  "0003-large-trace.json",
+                         "raw_sha256":  "0x6e59f49f8939b5a9f25039dba8442e0ccaa00d1e3dd3694ce5dd369e95e50ec6"
+                     },
+                     {
+                         "fixture":  "0004-nested-revert",
+                         "block_n":  25750414,
+                         "block_queried":  25750414,
+                         "accounts":  3,
+                         "stored_as":  "0004-nested-revert.json",
+                         "raw_sha256":  "0x01ca1b5477d1ccee1377274d29ff3913227c3750c2c46e12592c408e39230466"
+                     }
+                 ]
+}
