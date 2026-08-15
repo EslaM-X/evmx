@@ -18,6 +18,7 @@
 param(
     [string]$RepoRoot,
     [string]$OutDir,
+    [ValidateSet('Pre','Post')][string]$Side = 'Pre',
     [string]$KeyEnvVar = 'TENDERLY_NODE_KEY',
     [string]$ProviderName = 'tenderly',
     [string]$EndpointHost = 'mainnet.gateway.tenderly.co',
@@ -28,13 +29,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$sideKey = $Side.ToLowerInvariant()
 
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $OutDir) {
-    $OutDir = Join-Path $RepoRoot 'tests\fixtures\rpc\account-at-n-minus-1'
+    $leaf = if ($Side -eq 'Post') { 'account-at-n' } else { 'account-at-n-minus-1' }
+    $OutDir = Join-Path $RepoRoot (Join-Path 'testsfixtures
+pc' $leaf)
 }
 
-. (Join-Path $PSScriptRoot 'lib\rpc-capture.ps1')
+. (Join-Path $PSScriptRoot 'lib/rpc-capture.ps1')
 
 $key = Get-RpcKeyOrExit -EnvVarName $KeyEnvVar
 $endpoint = "https://$EndpointHost/$key"
@@ -49,18 +53,18 @@ $total = 0
 $manifestFixtures = @()
 
 foreach ($fx in $Fixtures) {
-    $srcDir = Join-Path $RepoRoot "tests\fixtures\tx\$fx\sources"
+    $srcDir = Join-Path $RepoRoot "tests/fixtures/tx\$fx\sources"
     $s1 = Get-Content (Join-Path $srcDir 'S1.raw') -Raw | ConvertFrom-Json
     $s3 = Get-Content (Join-Path $srcDir 'S3.raw') -Raw | ConvertFrom-Json
     $s5 = Get-Content (Join-Path $srcDir 'S5.raw') -Raw | ConvertFrom-Json
 
     $blockN = [Convert]::ToInt64($s1.blockNumber.Substring(2), 16)
-    $blockQ = $blockN - 1
+    if ($Side -eq 'Post') { $blockQ = $blockN } else { $blockQ = $blockN - 1 }
     $blockQHex = '0x' + [Convert]::ToString($blockQ, 16)
     $coinbase = ''
     if ($s3.miner) { $coinbase = $s3.miner.ToLowerInvariant() }
 
-    $accounts = @($s5.pre.PSObject.Properties.Name | Sort-Object)
+    $accounts = @($s5.$sideKey.PSObject.Properties.Name | Sort-Object)
     if ($accounts.Count -eq 0) {
         Write-Host ("{0,-24} 0 حساب" -f $fx) -ForegroundColor DarkGray
         continue

@@ -18,6 +18,7 @@
 param(
     [string]$RepoRoot,
     [string]$OutDir,
+    [ValidateSet('Pre','Post')][string]$Side = 'Pre',
     [string]$KeyEnvVar = 'TENDERLY_NODE_KEY',
     [string]$ProviderName = 'tenderly',
     [string]$EndpointHost = 'mainnet.gateway.tenderly.co',
@@ -28,12 +29,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$sideKey = $Side.ToLowerInvariant()
 
 if (-not $RepoRoot) {
     $RepoRoot = Split-Path -Parent $PSScriptRoot
 }
 if (-not $OutDir) {
-    $OutDir = Join-Path $RepoRoot 'tests\fixtures\rpc\storage-at-n-minus-1'
+    $leaf = if ($Side -eq 'Post') { 'storage-at-n' } else { 'storage-at-n-minus-1' }
+    $OutDir = Join-Path $RepoRoot (Join-Path 'testsfixtures
+pc' $leaf)
 }
 
 # ── المفتاح: من البيئة وحدها ──────────────────────────────────────────────
@@ -112,17 +116,17 @@ $entriesTotal = 0
 $manifestFixtures = @()
 
 foreach ($fx in $Fixtures) {
-    $srcDir = Join-Path $RepoRoot "tests\fixtures\tx\$fx\sources"
+    $srcDir = Join-Path $RepoRoot "tests/fixtures/tx\$fx\sources"
     $s1 = Get-Content (Join-Path $srcDir 'S1.raw') -Raw | ConvertFrom-Json
     $s5 = Get-Content (Join-Path $srcDir 'S5.raw') -Raw | ConvertFrom-Json
 
     $blockN = [Convert]::ToInt64($s1.blockNumber.Substring(2), 16)
-    $blockQ = $blockN - 1
+    if ($Side -eq 'Post') { $blockQ = $blockN } else { $blockQ = $blockN - 1 }
     $blockQHex = '0x' + [Convert]::ToString($blockQ, 16)
 
     # كل (حساب, slot) في pre — مرتَّبة، فالمخرَج حتمي.
     $targets = @()
-    $pre = $s5.pre
+    $pre = $s5.$sideKey
     foreach ($acct in ($pre.PSObject.Properties.Name | Sort-Object)) {
         $storage = $pre.$acct.storage
         if ($null -eq $storage) { continue }

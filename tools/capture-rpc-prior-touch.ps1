@@ -23,6 +23,7 @@
 param(
     [string]$RepoRoot,
     [string]$OutDir,
+    [ValidateSet('Prior','Later')][string]$Scan = 'Prior',
     [string]$CacheDir,
     [string]$KeyEnvVar = 'TENDERLY_NODE_KEY',
     [string]$ProviderName = 'tenderly',
@@ -37,13 +38,13 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $RepoRoot) { $RepoRoot = Split-Path -Parent $PSScriptRoot }
 if (-not $OutDir) {
-    $OutDir = Join-Path $RepoRoot 'tests\fixtures\rpc\prior-touch-in-block'
+    $OutDir = Join-Path $RepoRoot 'tests/fixtures/rpc\prior-touch-in-block'
 }
 if (-not $CacheDir) {
     $CacheDir = Join-Path $env:TEMP 'evmx-trace-cache'
 }
 
-. (Join-Path $PSScriptRoot 'lib\rpc-capture.ps1')
+. (Join-Path $PSScriptRoot 'lib/rpc-capture.ps1')
 
 $key = Get-RpcKeyOrExit -EnvVarName $KeyEnvVar
 $endpoint = "https://$EndpointHost/$key"
@@ -78,7 +79,7 @@ $holdTotal = 0
 $allTotal = 0
 
 foreach ($fx in $Fixtures) {
-    $srcDir = Join-Path $RepoRoot "tests\fixtures\tx\$fx\sources"
+    $srcDir = Join-Path $RepoRoot "tests/fixtures/tx\$fx\sources"
     $s1 = Get-Content (Join-Path $srcDir 'S1.raw') -Raw | ConvertFrom-Json
     $s3 = Get-Content (Join-Path $srcDir 'S3.raw') -Raw | ConvertFrom-Json
     $s5 = Get-Content (Join-Path $srcDir 'S5.raw') -Raw | ConvertFrom-Json
@@ -98,13 +99,23 @@ foreach ($fx in $Fixtures) {
     $touched = @{}
     foreach ($t in $targets) { $touched[$t] = @() }
 
-    for ($i = 0; $i -lt $idx; $i++) {
+    if ($Scan -eq 'Later') {
+        $from = $idx + 1
+        $to = $blk.transactions.Count - 1
+    }
+    else {
+        $from = 0
+        $to = $idx - 1
+    }
+    $span = [Math]::Max(0, $to - $from + 1)
+
+    for ($i = $from; $i -le $to; $i++) {
         $names = Get-PrestateAccounts -TxHash $blk.transactions[$i]
         foreach ($n in $names) {
             if ($touched.ContainsKey($n)) { $touched[$n] += $i }
         }
-        if ((($i + 1) % 50) -eq 0) {
-            Write-Host ("    {0,-22} {1}/{2}" -f $fx, ($i + 1), $idx) -ForegroundColor DarkGray
+        if ((($i - $from + 1) % 50) -eq 0) {
+            Write-Host ("    {0,-22} {1}/{2}" -f $fx, ($i - $from + 1), $span) -ForegroundColor DarkGray
         }
     }
 
@@ -129,8 +140,9 @@ foreach ($fx in $Fixtures) {
         method               = 'debug_traceTransaction'
         tracer               = 'prestateTracer'
         diff_mode            = $false
+        scan                 = $Scan
         tx_index             = $idx
-        prior_transactions   = $idx
+        scanned_transactions = $span
         coinbase             = $coinbase
         entries              = $rows
     }
@@ -140,13 +152,13 @@ foreach ($fx in $Fixtures) {
     $manifestFixtures += [pscustomobject]@{
         fixture           = $fx
         tx_index          = $idx
-        prior_scanned     = $idx
+        scanned           = $span
         accounts          = $rows.Count
         condition_holds   = $hold
         stored_as         = "$fx.json"
         raw_sha256        = Get-FileSha256 $file
     }
-    Write-Host ("{0,-24} {1,3} معاملة أسبق · الشرط يصحّ في {2}/{3}" -f $fx, $idx, $hold, $rows.Count) -ForegroundColor Green
+    Write-Host ("{0,-24} {1,3} معاملة · الشرط يصحّ في {2}/{3}" -f $fx, $span, $hold, $rows.Count) -ForegroundColor Green
 }
 
 $manifest = [pscustomobject]@{
