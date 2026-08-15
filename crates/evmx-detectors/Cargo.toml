@@ -1,0 +1,17 @@
+[package]
+name         = "evmx-detectors"
+description  = "Detector trait + reentrancy.classic — دالة نقية من الدليل إلى حكم"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+
+[dependencies]
+# لا شبكة ولا ملفات ولا ساعة (docs/03 §2): المدخل timeline مبنية، والمخرج حكم.
+evmx-core  = { path = "../evmx-core" }
+evmx-trace = { path = "../evmx-trace" }
+
+[dev-dependencies]
+flate2     = { workspace = true }
+serde_json = { workspace = true }

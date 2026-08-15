@@ -118,7 +118,7 @@
 - `AccessTimeline` بـ`StructLogsProducer` (RPC، `disableMemory:true`، step cap صريح).
 - `Detector` trait + `reentrancy.classic` بشروط R1..R6 والنفي الصريح (03 §6).
 - توليد E1..E5 كاملة، وبناء `Finding` مستحيل بدونها.
-- `evmx detect` بمخرج `PATTERN_CANDIDATE` أو `NO_FINDING`.
+- `evmx detect` بمخرج `PATTERN_CANDIDATE` أو `NO_FINDING` **أو `INCONCLUSIVE`** — ثلاثي لا ثنائي (`D-42` · `G-a`). إجبار المخرَج على حالتين يحوّل نقص الدليل إلى نفي كاذب.
 
 **معيار النجاح — مصفوفة، مش رقم واحد**
 
@@ -127,7 +127,7 @@
 | الفئة | المتوقع | العدد الأدنى لإغلاق v0.4 |
 |---|---|---|
 | `detector_known_positive` | `PATTERN_CANDIDATE` + **مجموعة الأدلة المتوقعة بالضبط** | 3 |
-| `detector_known_negative` | `NO_FINDING` | 12 |
+| `detector_known_negative` | `NO_FINDING` **أو** `INCONCLUSIVE` بحسب ما يقدر الدليل عليه (`G-b`) | 12 |
 | `edge_guarded` | `NO_FINDING` بسبب `GUARD_DETECTED` | 2 |
 | `edge_staticcall` | `NO_FINDING` (لا يمكن الكتابة) | 1 |
 | `edge_delegatecall` | حسب `expected.json` — يختبر تمييز `address`/`code_address` | 2 |

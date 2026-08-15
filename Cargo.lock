@@ -826,6 +826,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evmx-detectors"
+version = "0.1.0"
+dependencies = [
+ "evmx-core",
+ "evmx-trace",
+ "flate2",
+ "serde_json",
+]
+
+[[package]]
 name = "evmx-state"
 version = "0.1.0"
 dependencies = [
