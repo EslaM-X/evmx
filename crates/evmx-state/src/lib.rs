@@ -36,6 +36,7 @@ pub mod diff;
 pub mod erc20;
 pub mod error;
 pub mod facts;
+pub mod provenance;
 pub mod quantity;
 
 pub use conflict::{
@@ -49,3 +50,4 @@ pub use diff::{
 pub use erc20::{TransferCandidate, UntrustedInterpretation};
 pub use error::StateError;
 pub use facts::{ReceiptFacts, TransactionFacts};
+pub use provenance::{BlockRef, ProviderIdentity, ProviderIdentityError, RpcMethod};

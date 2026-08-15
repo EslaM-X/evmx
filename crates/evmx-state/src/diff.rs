@@ -155,15 +155,33 @@ pub struct AccountDiff {
     pub storage: BTreeMap<B256, Delta<B256>>,
 }
 
-/// مصدر الدليل. سلّم `D-04` كامل يحتاج `RpcDerived` و`ReplayDerived`؛
-/// **لا يُنشآن الآن**: لا مزوّد بعد (`OQ-01`)، وشكل مصدر لم نره لا يُخمَّن.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// مصدر الدليل — درجتان من سلّم `D-04`.
+///
+/// `ReplayDerived` — أعلى الدرجات — **غير موجودة**: مدخلها `revm` المؤجَّل
+/// إلى v0.5 (`D-45`)، وقِيس أن 7 من 17 مصدر شفرة نُفِّذت غائبة عن الأدلة.
+/// فالسلّم هنا **درجتان من ثلاث**، ولا يُوصَف بالاكتمال (`D-52`).
+///
+/// # لا `Ord` ولا `PartialOrd` — عمدًا
+///
+/// ترتيبٌ في النوع يدعو إلى `max()` على مصدرين **متعارضين**، وهو نقض
+/// `INV-5` في سطر واحد. الترتيب موجود، لكنه `pub(crate)` ويُطبَّق **داخل
+/// الاتفاق وحده** — راجع `Comparison::citation_source`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EvidenceSource {
     /// مشتق من tracer عبر مصدر خام مجمَّد.
     TraceDerived { tracer: &'static str },
+    /// مقروء مباشرة من مزوّد عبر JSON-RPC.
+    ///
+    /// الكتلة **جزء من الهوية** لا حاشية عليها: `H-a` أثبت أن دليلًا بلا
+    /// كتلة مسمّاة لا معنى له. والمزوّد يُسجَّل باسمه ومضيفه فقط.
+    RpcDerived {
+        method: crate::provenance::RpcMethod,
+        block: crate::provenance::BlockRef,
+        provider: crate::provenance::ProviderIdentity,
+    },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Provenance {
     pub source: EvidenceSource,
     /// وصف الاشتقاق كما يظهر لاحقًا في الـproof (`D-04`).

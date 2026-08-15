@@ -209,24 +209,34 @@ fn different_targets_are_not_reported_as_a_conflict() {
 #[test]
 fn the_rule_holds_for_balance_and_nonce_with_their_own_controls() {
     let addr: Address = ACCOUNT.parse().unwrap();
-    let p1 = prestate_provenance();
-    let p2 = second_provenance();
 
-    let bal = |v: u64, p| StateEvidence::Balance {
+    let bal = |v: u64, p: Provenance| StateEvidence::Balance {
         address: addr,
         value: U256::from(v),
         provenance: p,
     };
-    assert!(!compare(&bal(100, p1), &bal(100, p2)).is_conflict());
-    assert!(compare(&bal(100, p1), &bal(101, p2)).is_conflict());
+    assert!(
+        !compare(
+            &bal(100, prestate_provenance()),
+            &bal(100, second_provenance())
+        )
+        .is_conflict()
+    );
+    assert!(
+        compare(
+            &bal(100, prestate_provenance()),
+            &bal(101, second_provenance())
+        )
+        .is_conflict()
+    );
 
-    let non = |v: u64, p| StateEvidence::Nonce {
+    let non = |v: u64, p: Provenance| StateEvidence::Nonce {
         address: addr,
         value: v,
         provenance: p,
     };
-    assert!(!compare(&non(5, p1), &non(5, p2)).is_conflict());
-    assert!(compare(&non(5, p1), &non(6, p2)).is_conflict());
+    assert!(!compare(&non(5, prestate_provenance()), &non(5, second_provenance())).is_conflict());
+    assert!(compare(&non(5, prestate_provenance()), &non(6, second_provenance())).is_conflict());
 }
 
 // ══════════════════════════ التعارض مخرَج لا خطأ

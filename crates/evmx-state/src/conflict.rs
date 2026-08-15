@@ -34,13 +34,17 @@
 //! يصير عطلًا في الطريق، ويغري بـ`unwrap_or`. والتعارض **دليل يُنشر**، لا فشل
 //! يُبلَّغ.
 //!
+//! ولذلك [`Comparison::citation_source`] — الموضع الوحيد الذي يُطبَّق فيه
+//! السلّم — يعيد `None` على التعارض، ودالة الرتبة نفسها `pub(crate)` فلا
+//! يستطيع مستهلك خارجي ترتيب مصدرين متعارضين أصلًا.
+//!
 //! ## وما يمنعه النوع
 //!
 //! لا `winner()` ولا `resolve()` ولا `preferred()` ولا `value()` على مسار
 //! التعارض، ولا `Deref`. للحصول على قيمة **يجب** مطابقة [`Comparison::Agreed`]
 //! صراحةً — تمامًا كما مُنع `into_inner` عن `UntrustedInterpretation`.
 
-use crate::diff::Provenance;
+use crate::diff::{EvidenceSource, Provenance};
 use evmx_core::{Address, B256, U256};
 
 /// ما الذي تتكلم عنه شهادتان. المقارنة لا تصحّ إلا بين شهادتين على **الهدف
@@ -168,7 +172,39 @@ pub enum Comparison {
     DifferentTargets,
 }
 
+/// رتبة السلطة في سلّم `D-04` — **`pub(crate)` عمدًا**.
+///
+/// خارج هذه الـcrate **لا سبيل إلى الرتبة أصلًا**، فلا يُكتب `max()` على
+/// تعارض ولو أراد كاتبه. الرتبة تُطبَّق في موضع واحد:
+/// [`Comparison::citation_source`]، ومدخله اتفاقٌ لا اختلاف.
+///
+/// `ReplayDerived` ستأخذ 3 حين تُبنى في v0.5 (`D-45`).
+pub(crate) fn authority(source: &EvidenceSource) -> u8 {
+    match source {
+        EvidenceSource::RpcDerived { .. } => 2,
+        EvidenceSource::TraceDerived { .. } => 1,
+    }
+}
+
 impl Comparison {
+    /// المصدر الذي يُستشهد به — سلّم `D-04` **داخل الاتفاق وحده**.
+    ///
+    /// `None` على التعارض وعلى [`Comparison::DifferentTargets`].
+    ///
+    /// # الفرق الذي يُخطئ فيه التنفيذ عادةً
+    ///
+    /// السلّم يجيب «**بأي مصدر أستشهد** حين تتفق المصادر؟». وهو **لا** يجيب
+    /// «من يفوز حين يختلفان؟» — ذلك السؤال جوابه دائمًا «لا أحد» (`INV-5`).
+    ///
+    /// ولذلك المدخل هنا [`Comparison::Agreed`] وحدها: القيمة **واحدة أصلًا**،
+    /// والاستشهاد اختيار **راوٍ** لا اختيار **قيمة**.
+    pub fn citation_source(&self) -> Option<&Provenance> {
+        match self {
+            Self::Agreed { sources, .. } => sources.iter().max_by_key(|p| authority(&p.source)),
+            Self::Conflict(_) | Self::DifferentTargets => None,
+        }
+    }
+
     pub fn is_conflict(&self) -> bool {
         matches!(self, Self::Conflict(_))
     }
@@ -256,7 +292,7 @@ pub fn compare(left: &StateEvidence, right: &StateEvidence) -> Comparison {
     if agrees {
         Comparison::Agreed {
             value,
-            sources: [*left.provenance(), *right.provenance()],
+            sources: [left.provenance().clone(), right.provenance().clone()],
         }
     } else {
         Comparison::Conflict(EvidenceConflict {
