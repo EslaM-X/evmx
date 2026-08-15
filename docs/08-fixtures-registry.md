@@ -44,6 +44,20 @@ tests/fixtures/rpc/storage-at-n-minus-1/
 إليها تغيّر هاش دليل مجمَّد. وهذه أدلة **من مصدر آخر في زمن آخر**، فمكانها
 مسار مستقل — لا يمسّه `registry.json` ولا جذر `fixture-verify-offline.ps1`.
 
+كما تضمّ الطبقة أربعة مجلدات أخرى بالبنية نفسها:
+
+```text
+account-at-n-minus-1/   eth_getBalance + eth_getTransactionCount عند N-1
+storage-at-n/           eth_getStorageAt عند N
+account-at-n/           الرصيد والنونس عند N
+prior-touch-in-block/   هل مسّت الهدفَ معاملة أسبق؟   (شرط جانب N-1)
+later-touch-in-block/   هل مسّته معاملة تالية؟        (شرط جانب N)
+```
+
+**والأخيران قياسٌ لا قراءة**: كل ملف يحمل حقل `scan` يقول `Prior` أو `Later`.
+وذلك ليس زينةً — حين كتب مسحٌ فوق الآخر، كان هذا الحقل هو ما جعل التشخيص
+لحظيًا بدل أن يكون تخمينًا (`16 §4`).
+
 **ولا مفتاح فيها.** المسجَّل اسم المزوّد ومضيفه فقط، يفرضه `ProviderIdentity`
 بالنوع لا بالانضباط.
 
