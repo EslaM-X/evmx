@@ -14,7 +14,7 @@
                          "block_queried":  25748712,
                          "slots":  9,
                          "stored_as":  "0002-nested-defi.json",
-                         "raw_sha256":  "0xca56dbbdc691ead1b818d66bf5767b26aa2b6ac1146815d42922db61ec9a1682"
+                         "raw_sha256":  "0xf1cb3958260b54eb2fff028e33b901f29c60eb204817ca12575001f28e7802a0"
                      },
                      {
                          "fixture":  "0003-large-trace",
@@ -22,7 +22,7 @@
                          "block_queried":  25748699,
                          "slots":  12,
                          "stored_as":  "0003-large-trace.json",
-                         "raw_sha256":  "0xa03a62d603c13b2f5b9151a2b6a65e3965373005b60122930a6eb1c5553338b2"
+                         "raw_sha256":  "0x8b191f6e51ab909e576797b15c311394e2e12f07b5362c6d4a92af856c1c2c98"
                      }
                  ]
 }

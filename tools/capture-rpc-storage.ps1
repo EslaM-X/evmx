@@ -91,7 +91,11 @@ function Write-AsciiJson {
         if ([int]$ch -gt 127) { [void]$sb.AppendFormat('\u{0:x4}', [int]$ch) }
         else { [void]$sb.Append($ch) }
     }
-    [System.IO.File]::WriteAllText($Path, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+    # LF صراحةً: ConvertTo-Json يعطي CRLF على ويندوز، وgit يخزّن LF. فهاشٌ
+    # يُحسب على CRLF لا يطابق على أي نسخة أخرى من المستودع — والدليل يفقد
+    # قابلية التحقق التي بُني لأجلها.
+    $text = $sb.ToString().Replace("`r`n", "`n")
+    [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Get-Sha256 {
