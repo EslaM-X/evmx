@@ -102,6 +102,16 @@
 
 ## v0.4 — أول detector: `reentrancy.classic`
 
+> **مقسَّمة ثلاثًا (`F-f`, `D-46`)** — على سابقة `D-16` في v0.3. الحواجز ثلاثة مختلفة، فلا تُعامَل كتلةً واحدة:
+>
+> | المرحلة | المحتوى | الحال |
+> |---|---|---|
+> | **v0.4-a** | `AccessTimeline` · الحرّاس · سياسة الحقول · `Determination` · قرار `revm` | **مغلقة** — `12 §5.7` |
+> | **v0.4-b** | `evmx-detectors` · `Detector` · `reentrancy.classic` · `E1..E5` · `evmx detect` | قابلة للبناء، تُختبَر على السلبيات المتاحة |
+> | **v0.4-c** | مصفوفة الـfixtures العشرين · `benchmark.md` | **محجوبة على `OQ-01`** — 16 fixture ناقصة |
+>
+> و**v0.4-a ليست محرك كشف**؛ هي `Trace → Typed Evidence`. الوصف الأقوى ادعاء بلا سند: `detector_known_positive` = صفر.
+
 **الهدف الوحيد:** إشارة `PATTERN_CANDIDATE` بأدلة كاملة، بلا أي ادعاء أقوى.
 
 **المخرجات**
@@ -121,6 +131,8 @@
 | `edge_guarded` | `NO_FINDING` بسبب `GUARD_DETECTED` | 2 |
 | `edge_staticcall` | `NO_FINDING` (لا يمكن الكتابة) | 1 |
 | `edge_delegatecall` | حسب `expected.json` — يختبر تمييز `address`/`code_address` | 2 |
+
+**الحال المقيس (2026-08-15):** المتاح `0` · `3` · `0` · `0` · `1` على الترتيب — **4 من 20**. و`edge_staticcall` فجوته **تصنيفية لا بيانية**: 14 عملية `STATICCALL` موجودة في `0002` و`0003` بلا دور مسنَد، وإسناده يحتاج revision لfixture مجمَّدة.
 
 **الشرط:** لكل fixture، الناتج الفعلي = `expected.json` **في الـverdict وفي مجموعة الأدلة معًا**. أي انحراف = `FAIL`، حتى لو الـverdict صح والأدلة ناقصة. verdict صحيح بأدلة خاطئة هو أسوأ من فشل صريح.
 
