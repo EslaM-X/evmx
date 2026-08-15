@@ -1,0 +1,380 @@
+//! `AccessTimeline` على الأدلة المجمَّدة — `F-a`.
+//!
+//! ## ما تثبته هذه الاختبارات
+//!
+//! أن الـtimeline المبني من `structLogs` **يتفق مع مصدرين خارجيين**: شجرة
+//! `callTracer` في عدّ النداءات، و`prestateTracer` في الحسابات التي تغيّر
+//! تخزينها. اتفاق مع مصدر خارجي أقوى من اتساق البناء مع نفسه.
+//!
+//! ## ما لا تثبته
+//!
+//! صحة الترتيب نفسه على mainnet: لا مصدر ثالث يشهد على أن `seq` يعكس الترتيب
+//! الفعلي. ما نملكه أن الترتيب مأخوذ من موضع الخطوة في تقرير الـclient.
+
+use evmx_core::Address;
+use evmx_trace::timeline::{
+    AccessKind, CallKind, ExitOutcome, TimelineError, TimelineProducer, timeline_from_struct_logs,
+};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::PathBuf;
+
+const STEP_LIMIT: usize = 100_000;
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/tx")
+        .join(name)
+}
+
+/// الأدلة الضخمة مخزَّنة مضغوطة — 10 ميجابايت خامًا مقابل 400 كيلوبايت.
+fn struct_logs(name: &str) -> String {
+    let base = fixture(name).join("sources/S6.raw");
+    let gz = base.with_extension("raw.gz");
+    if gz.exists() {
+        let mut out = String::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(gz).unwrap())
+            .read_to_string(&mut out)
+            .unwrap();
+        out
+    } else {
+        std::fs::read_to_string(base).unwrap()
+    }
+}
+
+fn source(name: &str, file: &str) -> serde_json::Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(fixture(name).join("sources").join(file)).unwrap(),
+    )
+    .unwrap()
+}
+
+fn root_of(name: &str) -> Address {
+    source(name, "S1.raw")["to"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn build(name: &str) -> evmx_trace::timeline::AccessTimeline {
+    timeline_from_struct_logs(&struct_logs(name), root_of(name), STEP_LIMIT)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+// ═══════════════════════════════════════════════ أدلة حقيقية من mainnet
+
+/// الأربع تُبنى، وعدد الخطوات يطابق المقيس في `docs/12 §T-1`.
+#[test]
+fn all_four_fixtures_build_with_measured_step_counts() {
+    for (name, steps) in [
+        ("0001-simple-transfer", 0usize),
+        ("0002-nested-defi", 13_135),
+        ("0003-large-trace", 27_491),
+        ("0004-nested-revert", 1_125),
+    ] {
+        let t = build(name);
+        assert_eq!(t.steps, steps, "{name}");
+        assert_eq!(
+            t.producer,
+            TimelineProducer::StructLogs {
+                step_limit: STEP_LIMIT
+            }
+        );
+    }
+}
+
+/// **تقاطع أول**: عدد أحداث الدخول مقابل عمليات النداء في الشجرة.
+///
+/// `docs/12 §T-5`: الإطار الجذري نداء في الشجرة وليس opcode، فالفرق واحد
+/// دائمًا. وهنا يُقاس من الطرفين: الشجرة من `S4`، والأحداث من بنائنا.
+#[test]
+fn call_enter_events_agree_with_the_call_tracer_tree() {
+    for (name, tree_calls) in [
+        ("0002-nested-defi", 21usize),
+        ("0003-large-trace", 33),
+        ("0004-nested-revert", 2),
+    ] {
+        let t = build(name);
+        let enters = t
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind, AccessKind::CallEnter { .. }))
+            .count();
+
+        // الشجرة تُعدّ من المصدر لا من رقم محفوظ.
+        let mut counted = 0usize;
+        fn walk(frame: &serde_json::Value, n: &mut usize) {
+            *n += 1;
+            for child in frame["calls"].as_array().unwrap_or(&vec![]) {
+                walk(child, n);
+            }
+        }
+        walk(&source(name, "S4.raw"), &mut counted);
+        assert_eq!(counted, tree_calls, "{name}: إطارات الشجرة");
+
+        // إطارات لا تنشأ من opcode — precompile وتحويل ETH — تجعل الفرق ≥ 1.
+        assert!(
+            enters < counted,
+            "{name}: أحداث الدخول {enters} يجب أن تقلّ عن إطارات الشجرة {counted}"
+        );
+    }
+}
+
+/// **تقاطع ثانٍ**: الحسابات التي كتبت تخزينًا، مقابل `prestateTracer.post`.
+///
+/// هذا هو الاختبار الذي يصدّق إعادة بناء سياق التخزين: لو أخطأ النموذج في
+/// نسب `SSTORE` إلى عنوانه لاختلفت المجموعتان.
+#[test]
+fn sstore_addresses_agree_with_prestate_post() {
+    // `0003` تكتب في حساب لا يظهر في `post` — كتابتان عديمتا الأثر
+    // (`docs/12 §T-6`). فالتطابق مطلوب في `0002` و`0004`، وفي `0003`
+    // يُشترط أن يكون الفارق في اتجاه واحد فقط.
+    for name in ["0002-nested-defi", "0003-large-trace", "0004-nested-revert"] {
+        let t = build(name);
+        let from_timeline: BTreeSet<String> = t
+            .events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                AccessKind::SStore { addr, .. } => Some(format!("{addr:?}")),
+                _ => None,
+            })
+            .collect();
+
+        let post = source(name, "S5.raw");
+        let from_prestate: BTreeSet<String> = post["post"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, v)| v.get("storage").is_some())
+                    .map(|(k, _)| k.to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        assert!(
+            from_prestate.is_subset(&from_timeline),
+            "{name}: كل حساب تغيّر تخزينه يجب أن يكون قد نفّذ SSTORE\n  \
+             timeline: {from_timeline:?}\n  prestate: {from_prestate:?}"
+        );
+        if name != "0003-large-trace" {
+            assert_eq!(from_timeline, from_prestate, "{name}: تطابق تام");
+        }
+    }
+}
+
+/// `docs/12 §T-6` — الفارق في `0003` حساب كتب مرتين بلا أثر.
+#[test]
+fn the_extra_writer_in_0003_is_an_ineffective_write() {
+    let t = build("0003-large-trace");
+    let target: Address = "0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f"
+        .parse()
+        .unwrap();
+
+    let writes: Vec<_> = t
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AccessKind::SStore { addr, old, new, .. } if *addr == target => Some((*old, *new)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(writes.len(), 2, "كتابتان");
+
+    // وغياب الحساب من prestate هو الشاهد على انعدام الأثر — لا حقل storage
+    // في الخطوة، لأنه القيمة اللاحقة (`docs/12 §T-4`).
+    let s5 = source("0003-large-trace", "S5.raw");
+    let key = format!("{target:?}");
+    assert!(s5["pre"].get(&key).is_none() && s5["post"].get(&key).is_none());
+}
+
+/// `docs/03 §5` عرّف `old` غير اختيارية — والقياس يكذّبه.
+///
+/// أربع كتابات من سبع وخمسين لا سابق معروف لها داخل التتبّع. لو كان النوع
+/// `B256` لوجب اختراع قيمة لها.
+#[test]
+fn some_sstores_have_no_derivable_previous_value() {
+    let mut total = 0usize;
+    let mut unknown = 0usize;
+    for name in ["0002-nested-defi", "0003-large-trace", "0004-nested-revert"] {
+        for event in build(name).events {
+            if let AccessKind::SStore { old, .. } = event.kind {
+                total += 1;
+                if old.is_none() {
+                    unknown += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(total, 57, "مجموع الكتابات عبر الأدلة");
+    assert_eq!(unknown, 4, "منها بلا سابق معروف");
+}
+
+/// `DELEGATECALL` يبقي صاحب التخزين ويبدّل الشفرة — ستة في `0002`.
+#[test]
+fn delegatecall_keeps_the_storage_owner_and_swaps_the_code() {
+    let t = build("0002-nested-defi");
+    let delegates: Vec<_> = t
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AccessKind::CallEnter {
+                to,
+                code,
+                kind: CallKind::DelegateCall,
+            } => Some((*to, *code)),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(delegates.len(), 6, "ستة DELEGATECALL كما في الشجرة");
+    for (to, code) in delegates {
+        assert_ne!(to, code, "الشفرة من عنوان آخر");
+    }
+}
+
+/// الترتيب تصاعدي، والخروج يُستنتَج من آخر opcode.
+#[test]
+fn events_are_ordered_and_exits_are_classified() {
+    let t = build("0004-nested-revert");
+    let seqs: Vec<u32> = t.events.iter().map(|e| e.seq).collect();
+    assert!(seqs.windows(2).all(|w| w[0] <= w[1]), "seq تصاعدي");
+
+    // `0004` معاملتها فاشلة بإطارين مرتدّين.
+    let exits: Vec<_> = t
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            AccessKind::CallExit { outcome } => Some(outcome),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        exits.contains(&ExitOutcome::Reverted),
+        "ارتداد مرصود، وُجد {exits:?}"
+    );
+}
+
+// ═════════════════════════════════════════ حرّاس في حالة الإطلاق
+
+fn synthetic(op: &str, stack: &str) -> String {
+    format!(
+        r#"{{"structLogs":[
+            {{"pc":0,"op":"PUSH1","gas":100,"gasCost":3,"depth":1,"stack":[]}},
+            {{"pc":2,"op":"{op}","gas":97,"gasCost":32000,"depth":1,"stack":[{stack}]}}
+        ],"gas":1,"failed":false,"returnValue":"0x"}}"#
+    )
+}
+
+fn any_address() -> Address {
+    "0x2222222222222222222222222222222222222222"
+        .parse()
+        .unwrap()
+}
+
+/// `F-h` — `CREATE` توقف البناء ولا تُخمَّن.
+#[test]
+fn create_stops_the_build() {
+    match timeline_from_struct_logs(
+        &synthetic("CREATE", r#""0x0","0x0","0x0""#),
+        any_address(),
+        STEP_LIMIT,
+    ) {
+        Err(TimelineError::UnsupportedFrameOp { op, step }) => {
+            assert_eq!(op, "CREATE");
+            assert_eq!(step, 1);
+        }
+        other => panic!("متوقَّع توقفًا، وُجد {other:?}"),
+    }
+}
+
+/// و`CREATE2` كذلك — فرع مستقل، لا استنتاج من الأول.
+#[test]
+fn create2_stops_the_build() {
+    match timeline_from_struct_logs(
+        &synthetic("CREATE2", r#""0x0","0x0","0x0","0xdeadbeef""#),
+        any_address(),
+        STEP_LIMIT,
+    ) {
+        Err(TimelineError::UnsupportedFrameOp { op, step }) => {
+            assert_eq!(op, "CREATE2");
+            assert_eq!(step, 1);
+        }
+        other => panic!("متوقَّع توقفًا، وُجد {other:?}"),
+    }
+}
+
+/// و`SELFDESTRUCT` — صفر حالة في الأدلة، فلا نموذج بلا دليل.
+#[test]
+fn selfdestruct_stops_the_build() {
+    assert!(matches!(
+        timeline_from_struct_logs(
+            &synthetic("SELFDESTRUCT", r#""0x1111""#),
+            any_address(),
+            STEP_LIMIT
+        ),
+        Err(TimelineError::SelfDestruct { step: 1 })
+    ));
+}
+
+/// حدّ الخطوات يُطلق — `RISK-02` حدًّا لا عطلًا.
+#[test]
+fn step_limit_fires_on_the_largest_fixture() {
+    match timeline_from_struct_logs(
+        &struct_logs("0003-large-trace"),
+        root_of("0003-large-trace"),
+        1_000,
+    ) {
+        Err(TimelineError::StepLimitExceeded { steps, limit }) => {
+            assert_eq!(steps, 27_491);
+            assert_eq!(limit, 1_000);
+        }
+        other => panic!("متوقَّع تجاوز الحد، وُجد {other:?}"),
+    }
+}
+
+/// مكدس أقصر مما تتطلبه العملية يُرفض ولا يُقرأ خارج حدوده.
+#[test]
+fn short_stack_is_rejected() {
+    assert!(matches!(
+        timeline_from_struct_logs(&synthetic("SSTORE", r#""0x1""#), any_address(), STEP_LIMIT),
+        Err(TimelineError::StackTooShort { .. })
+    ));
+}
+
+/// `F-i` — عنوان الجذر **مدخَل**، ويُنسب إليه ما يقع في الإطار الجذري.
+///
+/// المدخل مُصنَّع عمدًا: أول عملية تخزين في `0002` تقع داخل إطار متداخل، فلا
+/// يغيّرها الجذر — ومحاولة إثبات `F-i` بها كانت ستفشل لسبب لا علاقة له به.
+/// هنا `SLOAD` واحدة عند العمق 1، فالنسب إليها من الجذر مباشرةً.
+#[test]
+fn the_root_address_is_an_input_not_a_derivation() {
+    const SLOT: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+    let raw = format!(
+        r#"{{"structLogs":[{{"pc":0,"op":"SLOAD","gas":100,"gasCost":100,"depth":1,
+            "stack":["{SLOT}"],"storage":{{"{SLOT}":"{SLOT}"}}}}],
+            "gas":1,"failed":false,"returnValue":"0x"}}"#
+    );
+
+    let first_addr = |root: Address| {
+        timeline_from_struct_logs(&raw, root, STEP_LIMIT)
+            .unwrap()
+            .events
+            .iter()
+            .find_map(|e| match &e.kind {
+                AccessKind::SLoad { addr, .. } => Some(*addr),
+                _ => None,
+            })
+            .expect("حدث قراءة واحد")
+    };
+
+    let a: Address = "0x2222222222222222222222222222222222222222"
+        .parse()
+        .unwrap();
+    let b: Address = "0x9999999999999999999999999999999999999999"
+        .parse()
+        .unwrap();
+    assert_eq!(first_addr(a), a, "النسب إلى الجذر الممرَّر");
+    assert_eq!(first_addr(b), b);
+    assert_ne!(first_addr(a), first_addr(b), "الجذر مدخَل حقيقي لا زينة");
+}

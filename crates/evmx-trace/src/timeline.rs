@@ -1,0 +1,423 @@
+//! `AccessTimeline` — ترتيب أحداث الوصول إلى التخزين والنداءات.
+//!
+//! # ما هذه الوحدة، وما ليست
+//!
+//! `callTracer` يعطي **شجرة** بلا ترتيب زمني داخلي: لا يقول أيّ `SLOAD` سبق
+//! أيّ نداء. و`reentrancy` سؤال **ترتيب** قبل أن يكون سؤال بنية (`RISK-01`).
+//! هذه الوحدة تبني ذلك الترتيب من `structLogs`.
+//!
+//! # ما تفرضه الأدلة المقاسة (`docs/12`)
+//!
+//! | القيد | السند |
+//! |---|---|
+//! | سياق التخزين يُعاد بناؤه أثناء المرور؛ `DELEGATECALL` يبقي العنوان ويبدّل الشفرة | `T-5` |
+//! | كل حقل خارج `pc/op/gas/gasCost/depth/stack` **اختياري** — `refund` غائب تمامًا عن `0002` | `T-2` |
+//! | القيمة **السابقة** لـ`SSTORE` ليست في خطوته | `T-4` — 57/57 |
+//! | المدخل قد يبلغ 10 ميجابايت | `T-1` |
+//!
+//! # حدّان مُعلَنان
+//!
+//! - `CREATE`/`CREATE2`/`SELFDESTRUCT` **توقف البناء** ولا تُخمَّن (`F-h`).
+//!   صفر حالة في أدلتنا، فالمسار غير مُتحقَّق على mainnet.
+//! - عنوان الإطار الجذري **مدخَل** لا مشتق (`F-i`): `tx.to` يكون `null` في
+//!   معاملات إنشاء العقود.
+
+use crate::TraceError;
+use evmx_core::{Address, B256, JsonValue};
+use std::collections::HashMap;
+
+/// من أنتج هذا الـtimeline. جزء من البنية عمدًا (`docs/03 §5`): مصداقية أي
+/// evidence مشتق منه تختلف باختلاف منتِجه (`docs/07 §4`).
+///
+/// `Replay` غير موجود: لا منفِّذ له بعد، وشكل ما لم يُبنَ لا يُثبَّت.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimelineProducer {
+    StructLogs { step_limit: usize },
+}
+
+/// معرّف إطار **داخل هذا الـtimeline وحده**.
+///
+/// ليس [`crate::FrameId`] عمدًا. المقابلة بين الاثنين **غير ثابتة**: إطارات
+/// تظهر في `callTracer` بلا خطوات EVM إطلاقًا — نداء precompile، وتحويل ETH
+/// إلى حساب بلا شفرة. رُصدت حالتان في `0003` (`docs/12 §5.2`). فادعاء تطابق
+/// المعرّفين كان سينسب أحداثًا إلى الإطار الخطأ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TimelineFrameId(pub u32);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessEvent {
+    /// ترتيب تصاعدي بلا فجوات، وهو **موضع الخطوة في `structLogs`**.
+    pub seq: u32,
+    pub frame: TimelineFrameId,
+    pub pc: Option<u32>,
+    pub kind: AccessKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessKind {
+    /// دخول إطار. `code` يختلف عن `to` في `DELEGATECALL`/`CALLCODE` وحدهما
+    /// هنا — التفويض (EIP-7702) لا يظهر في `structLogs` ولا يُخمَّن (`D-31`).
+    CallEnter {
+        to: Address,
+        code: Address,
+        kind: CallKind,
+    },
+    /// خروج إطار، بما استُنتج من آخر opcode قبل هبوط العمق.
+    CallExit { outcome: ExitOutcome },
+    SLoad {
+        addr: Address,
+        slot: B256,
+        value: B256,
+    },
+    /// `old` **اختيارية**: `docs/03 §5` عرّفها `B256` غير اختياري، والقياس
+    /// يكذّب ذلك — أربع كتابات من سبع وخمسين لا سابق معروف لها داخل التتبّع
+    /// (`docs/12 §T-4`). القيمة تُملأ من `SLOAD` أو `SSTORE` سابق لنفس
+    /// `(العنوان, الـslot)`، وتبقى `None` إن لم يوجد.
+    SStore {
+        addr: Address,
+        slot: B256,
+        old: Option<B256>,
+        new: B256,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    Call,
+    StaticCall,
+    DelegateCall,
+    CallCode,
+}
+
+/// ما انتهى به الإطار، مستنتَجًا من آخر opcode قبل هبوط العمق.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitOutcome {
+    Returned,
+    Reverted,
+    /// آخر opcode ليس من المجموعة المعروفة — نفاد غاز مثلًا. **لا يُخمَّن**.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTimeline {
+    pub producer: TimelineProducer,
+    pub events: Vec<AccessEvent>,
+    /// عدد الخطوات المقروءة — لتوثيق الكلفة (`RISK-02`).
+    pub steps: usize,
+}
+
+/// أخطاء بناء الـtimeline. منفصلة عن [`TraceError`] لأن مصادرها مختلفة،
+/// و`evmx-core` لا تُمسّ من أجل نوع تستعمله crate واحدة (`docs/03 §2`).
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TimelineError {
+    #[error(transparent)]
+    Trace(#[from] TraceError),
+
+    #[error("عدد الخطوات {steps} يتجاوز الحد {limit} — يُعامَل كحد لا كعطل")]
+    StepLimitExceeded { steps: usize, limit: usize },
+
+    /// `F-h`. الرسالة تسمّي العملية وموضعها فيمكن تتبّعها في المصدر.
+    #[error(
+        "عملية {op} عند الخطوة {step}: عنوان العقد المُنشأ لا يُقرأ من المكدس \
+         (CREATE يُشتق من المُنشئ وnonce، وCREATE2 من المُنشئ وsalt وhash(init_code)). \
+         البناء يتوقف ولا ينسب الأحداث إلى عنوان مخمَّن"
+    )]
+    UnsupportedFrameOp { op: String, step: usize },
+
+    #[error("عملية SELFDESTRUCT عند الخطوة {step}: غير مرصودة في أي دليل، ولا تُنمذَج بلا دليل")]
+    SelfDestruct { step: usize },
+
+    #[error("الخطوة {step}: المكدس أقصر مما تتطلبه {op} ({have} عنصرًا)")]
+    StackTooShort {
+        step: usize,
+        op: String,
+        have: usize,
+    },
+
+    #[error("الخطوة {step}: حقل {field} غائب أو بشكل غير مرصود")]
+    MalformedStep { step: usize, field: &'static str },
+}
+
+/// يبني الـtimeline من حمولة `debug_traceTransaction` بـ`structLogs`.
+///
+/// `root` هو عنوان الإطار الجذري — **مدخَل** لا مشتق (`F-i`).
+pub fn timeline_from_struct_logs(
+    raw: &str,
+    root: Address,
+    step_limit: usize,
+) -> Result<AccessTimeline, TimelineError> {
+    let doc = JsonValue::parse_strict(raw).map_err(TraceError::from)?;
+    let steps = match doc.get("structLogs") {
+        Some(JsonValue::Array(items)) => items,
+        _ => {
+            return Err(TimelineError::MalformedStep {
+                step: 0,
+                field: "structLogs",
+            });
+        }
+    };
+    if steps.len() > step_limit {
+        return Err(TimelineError::StepLimitExceeded {
+            steps: steps.len(),
+            limit: step_limit,
+        });
+    }
+
+    let mut builder = Builder::new(root);
+    for (index, step) in steps.iter().enumerate() {
+        builder.consume(index, step)?;
+    }
+
+    Ok(AccessTimeline {
+        producer: TimelineProducer::StructLogs { step_limit },
+        events: builder.events,
+        steps: steps.len(),
+    })
+}
+
+// ---------------------------------------------------------------- داخلي
+
+/// إطار قيد التنفيذ: صاحب التخزين ومعرّفه في هذا الـtimeline.
+///
+/// **بلا حقل لمصدر الشفرة** رغم أنه مفهوم قائم: لا شيء في هذا المنطق يقرؤه —
+/// `DELEGATECALL` يأخذ صاحب التخزين من الأب والشفرة من المستدعى مباشرةً.
+/// مصدر الشفرة مسجَّل في حدث `CallEnter` حيث يُستعمل فعلًا. حقل لا يقرؤه أحد
+/// يوهم بحالة مُنمذَجة (`docs/03 §2`).
+#[derive(Clone, Copy)]
+struct Frame {
+    storage: Address,
+    id: TimelineFrameId,
+}
+
+struct Builder {
+    stack: Vec<Frame>,
+    /// نداء قُرئ وينتظر ارتفاع العمق. قد **لا يرتفع**: نداء precompile أو
+    /// تحويل ETH إلى حساب بلا شفرة لا ينشئ إطار تنفيذ (`docs/12 §5.2`).
+    /// البائت لا يُستهلَك خطأً لأن أي ارتفاع مسبوق مباشرةً بنداء يكتب فوقه —
+    /// وهو `M-2`، مقيس 51/51.
+    pending: Option<(Address, Address, CallKind)>,
+    next_frame: u32,
+    /// آخر قيمة معروفة لكل `(عنوان, slot)` — المصدر الوحيد لـ`old` (`T-4`).
+    seen: HashMap<(Address, B256), B256>,
+    /// آخر opcode ومستواه، لاستنتاج سبب الخروج.
+    last_op: Option<(String, usize)>,
+    events: Vec<AccessEvent>,
+}
+
+impl Builder {
+    fn new(root: Address) -> Self {
+        Builder {
+            stack: vec![Frame {
+                storage: root,
+                id: TimelineFrameId(0),
+            }],
+            pending: None,
+            next_frame: 1,
+            seen: HashMap::new(),
+            last_op: None,
+            events: Vec::new(),
+        }
+    }
+
+    fn consume(&mut self, index: usize, step: &JsonValue) -> Result<(), TimelineError> {
+        let depth = u64_field(step, "depth", index)? as usize;
+        let op = str_field(step, "op", index)?.to_owned();
+        let pc = step.get("pc").and_then(number_of).map(|v| v as u32);
+
+        // هبوط العمق ⇒ خروج إطار أو أكثر.
+        while self.stack.len() > depth.max(1) {
+            let frame = self.stack.pop().expect("المكدس غير فارغ");
+            let outcome = match self.last_op.as_ref().map(|(o, _)| o.as_str()) {
+                Some("REVERT") => ExitOutcome::Reverted,
+                Some("RETURN") | Some("STOP") => ExitOutcome::Returned,
+                _ => ExitOutcome::Unknown,
+            };
+            self.events.push(AccessEvent {
+                seq: index as u32,
+                frame: frame.id,
+                pc: None,
+                kind: AccessKind::CallExit { outcome },
+            });
+        }
+        // ارتفاع العمق ⇒ دخول الإطار الذي أعلن عنه النداء السابق مباشرةً.
+        if self.stack.len() < depth
+            && let Some((to, code, kind)) = self.pending.take()
+        {
+            let id = TimelineFrameId(self.next_frame);
+            self.next_frame += 1;
+            self.stack.push(Frame { storage: to, id });
+            self.events.push(AccessEvent {
+                seq: index as u32,
+                frame: id,
+                pc: None,
+                kind: AccessKind::CallEnter { to, code, kind },
+            });
+        }
+
+        let current = *self.stack.last().expect("الجذر لا يُزال");
+        match op.as_str() {
+            "CREATE" | "CREATE2" => {
+                return Err(TimelineError::UnsupportedFrameOp { op, step: index });
+            }
+            "SELFDESTRUCT" => return Err(TimelineError::SelfDestruct { step: index }),
+            "CALL" | "STATICCALL" | "DELEGATECALL" | "CALLCODE" => {
+                let callee = address_at(step, index, &op, 2)?;
+                // `DELEGATECALL`/`CALLCODE` يبقيان صاحب التخزين ويبدّلان الشفرة.
+                self.pending = Some(match op.as_str() {
+                    "CALL" => (callee, callee, CallKind::Call),
+                    "STATICCALL" => (callee, callee, CallKind::StaticCall),
+                    "DELEGATECALL" => (current.storage, callee, CallKind::DelegateCall),
+                    _ => (current.storage, callee, CallKind::CallCode),
+                });
+            }
+            "SLOAD" => {
+                let slot = word_at(step, index, &op, 1)?;
+                let value = storage_value(step, &slot).ok_or(TimelineError::MalformedStep {
+                    step: index,
+                    field: "storage",
+                })?;
+                self.seen.insert((current.storage, slot), value);
+                self.events.push(AccessEvent {
+                    seq: index as u32,
+                    frame: current.id,
+                    pc,
+                    kind: AccessKind::SLoad {
+                        addr: current.storage,
+                        slot,
+                        value,
+                    },
+                });
+            }
+            "SSTORE" => {
+                let slot = word_at(step, index, &op, 1)?;
+                let new = word_at(step, index, &op, 2)?;
+                let old = self.seen.insert((current.storage, slot), new);
+                self.events.push(AccessEvent {
+                    seq: index as u32,
+                    frame: current.id,
+                    pc,
+                    kind: AccessKind::SStore {
+                        addr: current.storage,
+                        slot,
+                        old,
+                        new,
+                    },
+                });
+            }
+            _ => {}
+        }
+
+        self.last_op = Some((op, depth));
+        Ok(())
+    }
+}
+
+fn str_field<'a>(
+    step: &'a JsonValue,
+    key: &'static str,
+    index: usize,
+) -> Result<&'a str, TimelineError> {
+    step.get(key)
+        .and_then(JsonValue::as_str)
+        .ok_or(TimelineError::MalformedStep {
+            step: index,
+            field: key,
+        })
+}
+
+fn number_of(value: &JsonValue) -> Option<u64> {
+    match value {
+        JsonValue::Number(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn u64_field(step: &JsonValue, key: &'static str, index: usize) -> Result<u64, TimelineError> {
+    step.get(key)
+        .and_then(number_of)
+        .ok_or(TimelineError::MalformedStep {
+            step: index,
+            field: key,
+        })
+}
+
+/// العنصر رقم `from_top` من أعلى المكدس، مطبَّعًا إلى 32 بايت.
+fn word_at(
+    step: &JsonValue,
+    index: usize,
+    op: &str,
+    from_top: usize,
+) -> Result<B256, TimelineError> {
+    let stack =
+        step.get("stack")
+            .and_then(JsonValue::as_array)
+            .ok_or(TimelineError::MalformedStep {
+                step: index,
+                field: "stack",
+            })?;
+    if stack.len() < from_top {
+        return Err(TimelineError::StackTooShort {
+            step: index,
+            op: op.to_owned(),
+            have: stack.len(),
+        });
+    }
+    let text = stack[stack.len() - from_top]
+        .as_str()
+        .ok_or(TimelineError::MalformedStep {
+            step: index,
+            field: "stack",
+        })?;
+    pad_word(text).ok_or(TimelineError::MalformedStep {
+        step: index,
+        field: "stack",
+    })
+}
+
+fn address_at(
+    step: &JsonValue,
+    index: usize,
+    op: &str,
+    from_top: usize,
+) -> Result<Address, TimelineError> {
+    let word = word_at(step, index, op, from_top)?;
+    Ok(Address::from_slice(&word[12..]))
+}
+
+/// `0x` + ما دون 64 رقمًا يُبطَّن يسارًا، وما زاد يُرفض.
+fn pad_word(text: &str) -> Option<B256> {
+    let body = text.strip_prefix("0x")?;
+    if body.len() > 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, ch) in body.chars().rev().enumerate() {
+        let nib = ch.to_digit(16)? as u8;
+        let byte = &mut out[31 - i / 2];
+        if i.is_multiple_of(2) {
+            *byte |= nib;
+        } else {
+            *byte |= nib << 4;
+        }
+    }
+    Some(B256::from(out))
+}
+
+/// قيمة الـslot من حقل `storage` على الخطوة. مفاتيحه قد تحمل البادئة أو لا.
+fn storage_value(step: &JsonValue, slot: &B256) -> Option<B256> {
+    let JsonValue::Object(entries) = step.get("storage")? else {
+        return None;
+    };
+    entries
+        .iter()
+        .find(|(key, _)| pad_word(&with_prefix(key)).as_ref() == Some(slot))
+        .and_then(|(_, value)| pad_word(&with_prefix(value.as_str()?)))
+}
+
+fn with_prefix(text: &str) -> String {
+    if text.starts_with("0x") {
+        text.to_owned()
+    } else {
+        format!("0x{text}")
+    }
+}

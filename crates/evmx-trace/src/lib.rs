@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod labels;
+pub mod timeline;
 
 use evmx_core::{
     Address, B256, Bytes, ExecutionTree, Frame, FrameId, FrameKind, FrameStatus, JsonValue,

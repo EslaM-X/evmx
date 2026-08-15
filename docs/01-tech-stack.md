@@ -94,8 +94,8 @@ evmx-rpc
       alloy-rpc-types-eth, alloy-rpc-types-trace, tokio, serde_json, tracing
 
 evmx-trace
-  └── evmx-core
-  └── alloy-primitives, alloy-rpc-types-trace, alloy-dyn-abi, alloy-json-abi,
+  └── evmx-core, alloy-primitives, thiserror
+  └── dev: sha2, serde_json, flate2   ← flate2 لفكّ ضغط S6 المخزَّنة .gz
       serde, serde_json, tracing
 
 evmx-state

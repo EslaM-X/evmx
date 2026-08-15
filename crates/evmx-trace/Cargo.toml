@@ -10,6 +10,7 @@ repository.workspace   = true
 [dependencies]
 evmx-core        = { path = "../evmx-core" }
 alloy-primitives = { workspace = true }
+thiserror        = { workspace = true }
 
 [dev-dependencies]
 # اختبارات فقط: مقارنة البايتات الـcanonical بالهاش المجمَّد في
@@ -17,4 +18,5 @@ alloy-primitives = { workspace = true }
 # محرك الإثبات نفسه يستخدم keccak256 (docs/05 D-10) — الخلط بينهما ليس واردًا
 # لأن هذا المسار لا يُنتج proof artifacts.
 sha2       = { workspace = true }
+flate2     = { workspace = true }
 serde_json = { workspace = true }

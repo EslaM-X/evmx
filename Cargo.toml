@@ -19,6 +19,10 @@ serde            = { version = "1.0.229", features = ["derive"] }
 serde_json       = { version = "1.0.151", features = ["unbounded_depth"] }
 thiserror        = "2.0.20"
 sha2             = "0.10.9"
+# dev فقط: الأدلة الضخمة مخزَّنة مضغوطة (S6 لـ0002 و0003) — 10 ميجابايت
+# خامًا مقابل 400 كيلوبايت. قراءتها في الاختبارات تحتاج فكّ ضغط، ولا شيء
+# في std يفعله. لا تدخل المكتبة نفسها (docs/01 §3).
+flate2           = "1.1.9"
 
 [profile.test]
 opt-level = 1
