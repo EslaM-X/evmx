@@ -220,17 +220,19 @@ fn delegatecall_keeps_the_storage_owner_and_swaps_the_code() {
         .iter()
         .filter_map(|e| match &e.kind {
             AccessKind::CallEnter {
+                from,
                 to,
                 code,
                 kind: CallKind::DelegateCall,
-            } => Some((*to, *code)),
+            } => Some((*from, *to, *code)),
             _ => None,
         })
         .collect();
 
     assert_eq!(delegates.len(), 6, "ستة DELEGATECALL كما في الشجرة");
-    for (to, code) in delegates {
+    for (from, to, code) in delegates {
         assert_ne!(to, code, "الشفرة من عنوان آخر");
+        assert_eq!(from, to, "و`DELEGATECALL` يبقي صاحب التخزين كما هو");
     }
 }
 
@@ -584,4 +586,98 @@ fn storage_is_required_only_where_it_was_measured() {
     let plain = r#"{"structLogs":[{"pc":0,"op":"ADD","depth":1,"stack":[]}],
                     "gas":1,"failed":false,"returnValue":"0x"}"#;
     assert!(timeline_from_struct_logs(plain, any_address(), STEP_LIMIT).is_ok());
+}
+
+// ═════════════════════════════════ F-e — إعادة إنتاج قياس T-7 بشفرة مُختبَرة
+
+/// **`F-e`** — بنية «قراءة ← نداء خارجي ← كتابة» محسوبة من `AccessTimeline`.
+///
+/// `docs/12 §T-7` قاسها بسكربت مؤقت غير مُختبَر، وهو ضعف مسجَّل فيها. هذا
+/// الاختبار يعيد إنتاجها **من الأحداث المُنمذَجة** لا بإعادة المرور على
+/// الخطوات — مسار مختلف يمر بكامل إعادة بناء السياق. لو أخطأت `AccessTimeline`
+/// في نسب عملية إلى عنوانها لاختلفت الأرقام.
+///
+/// وهي ليست دالة تُشحن: مستهلكها `evmx-detectors` وهي غير موجودة، وبناء واجهة
+/// لمستهلك غير قائم هو ما رفضناه في `StorageSlot` و`AccessTimeline` نفسها.
+#[test]
+fn read_call_write_pattern_reproduces_the_t7_measurement() {
+    /// `(قراءة ثم كتابة لنفس الـslot، ومنها ما تخلله نداء CALL من العنوان نفسه)`
+    fn scan(t: &evmx_trace::timeline::AccessTimeline) -> (usize, usize) {
+        let mut pairs = 0usize;
+        let mut with_call = 0usize;
+        for (a, read) in t.events.iter().enumerate() {
+            let AccessKind::SLoad { addr, slot, .. } = &read.kind else {
+                continue;
+            };
+            let write = t.events.iter().skip(a + 1).position(|e| {
+                matches!(&e.kind, AccessKind::SStore { addr: w, slot: s, .. }
+                         if w == addr && s == slot)
+            });
+            let Some(offset) = write else { continue };
+            pairs += 1;
+            let between = &t.events[a + 1..=a + offset];
+            if between.iter().any(|e| {
+                matches!(&e.kind, AccessKind::CallEnter { from, kind: CallKind::Call, .. }
+                         if from == addr)
+            }) {
+                with_call += 1;
+            }
+        }
+        (pairs, with_call)
+    }
+
+    for (name, expected) in [
+        ("0002-nested-defi", (62usize, 2usize)),
+        ("0003-large-trace", (31, 0)),
+        ("0004-nested-revert", (0, 0)),
+    ] {
+        assert_eq!(scan(&build(name)), expected, "{name}");
+    }
+}
+
+/// والحالتان في `0002` على العنوان نفسه وslotين مختلفين — كما قيس.
+#[test]
+fn the_two_candidates_in_0002_share_one_address() {
+    let t = build("0002-nested-defi");
+    let target: Address = "0xd227d3d4602f4037839fff79dc5fd80e9cc45b4e"
+        .parse()
+        .unwrap();
+
+    let mut slots = BTreeSet::new();
+    for (a, read) in t.events.iter().enumerate() {
+        let AccessKind::SLoad { addr, slot, .. } = &read.kind else {
+            continue;
+        };
+        if *addr != target {
+            continue;
+        }
+        let Some(offset) = t.events.iter().skip(a + 1).position(|e| {
+            matches!(&e.kind, AccessKind::SStore { addr: w, slot: s, .. } if w == addr && s == slot)
+        }) else {
+            continue;
+        };
+        if t.events[a + 1..=a + offset].iter().any(|e| {
+            matches!(&e.kind, AccessKind::CallEnter { from, kind: CallKind::Call, .. } if from == addr)
+        }) {
+            slots.insert(*slot);
+        }
+    }
+    assert_eq!(slots.len(), 2, "slotان مختلفان على العنوان نفسه");
+}
+
+/// **وهذا ترتيب بنيوي، لا إشارة.** `0002` مسجَّلة `detector_known_negative`.
+///
+/// الاختبار يثبّت الحدّ: وجود النمط في fixture سلبية يعني أن `R1..R6` وحدها
+/// لا تكفي، وأن النفي (`R6` ومقارنة القيم وكشف الحارس) هو ما يحمل التمييز.
+#[test]
+fn the_pattern_appears_in_a_negative_fixture() {
+    let meta: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture("0002-nested-defi").join("metadata.json")).unwrap(),
+    )
+    .unwrap();
+    let roles = meta["roles"].as_array().unwrap();
+    assert!(
+        roles.iter().any(|r| r == "detector_known_negative"),
+        "0002 مسجَّلة سلبية: {roles:?}"
+    );
 }

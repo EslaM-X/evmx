@@ -57,7 +57,12 @@ pub struct AccessEvent {
 pub enum AccessKind {
     /// دخول إطار. `code` يختلف عن `to` في `DELEGATECALL`/`CALLCODE` وحدهما
     /// هنا — التفويض (EIP-7702) لا يظهر في `structLogs` ولا يُخمَّن (`D-31`).
+    ///
+    /// `from` صاحب التخزين في الإطار **المُصدِر** للنداء. أُضيف لمستهلك قائم
+    /// لا تحسبًا: شرط `R3` يسأل عن نداء خارجي **صادر من** إطار بعينه، وحدث
+    /// الدخول وحده لا يقول من أصدره — حقله `frame` معرّف المستدعى.
     CallEnter {
+        from: Address,
         to: Address,
         code: Address,
         kind: CallKind,
@@ -255,7 +260,7 @@ struct Builder {
     /// تحويل ETH إلى حساب بلا شفرة لا ينشئ إطار تنفيذ (`docs/12 §5.2`).
     /// البائت لا يُستهلَك خطأً لأن أي ارتفاع مسبوق مباشرةً بنداء يكتب فوقه —
     /// وهو `M-2`، مقيس 51/51.
-    pending: Option<(Address, Address, CallKind)>,
+    pending: Option<(Address, Address, Address, CallKind)>,
     next_frame: u32,
     /// آخر قيمة معروفة لكل `(عنوان, slot)` — المصدر الوحيد لـ`old` (`T-4`).
     seen: HashMap<(Address, B256), B256>,
@@ -310,7 +315,7 @@ impl Builder {
         }
         // ارتفاع العمق ⇒ دخول الإطار الذي أعلن عنه النداء السابق مباشرةً.
         if self.stack.len() < depth
-            && let Some((to, code, kind)) = self.pending.take()
+            && let Some((from, to, code, kind)) = self.pending.take()
         {
             let id = TimelineFrameId(self.next_frame);
             self.next_frame += 1;
@@ -319,7 +324,12 @@ impl Builder {
                 seq: index as u32,
                 frame: id,
                 pc: None,
-                kind: AccessKind::CallEnter { to, code, kind },
+                kind: AccessKind::CallEnter {
+                    from,
+                    to,
+                    code,
+                    kind,
+                },
             });
         }
 
@@ -333,10 +343,15 @@ impl Builder {
                 let callee = address_at(step, index, &op, 2)?;
                 // `DELEGATECALL`/`CALLCODE` يبقيان صاحب التخزين ويبدّلان الشفرة.
                 self.pending = Some(match op.as_str() {
-                    "CALL" => (callee, callee, CallKind::Call),
-                    "STATICCALL" => (callee, callee, CallKind::StaticCall),
-                    "DELEGATECALL" => (current.storage, callee, CallKind::DelegateCall),
-                    _ => (current.storage, callee, CallKind::CallCode),
+                    "CALL" => (current.storage, callee, callee, CallKind::Call),
+                    "STATICCALL" => (current.storage, callee, callee, CallKind::StaticCall),
+                    "DELEGATECALL" => (
+                        current.storage,
+                        current.storage,
+                        callee,
+                        CallKind::DelegateCall,
+                    ),
+                    _ => (current.storage, current.storage, callee, CallKind::CallCode),
                 });
             }
             "SLOAD" => {
