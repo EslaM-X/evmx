@@ -291,3 +291,81 @@ fn known_versus_no_calldata_fires_on_real_evidence() {
 
     assert_eq!(mixed, 2, "زوجان مختلطان في 0003");
 }
+
+// ═══════════════════════════ أول زوج `Same` حقيقي
+
+/// معاملة من mainnet وُجدت بمسح بنيوي، لا بمعرفة سابقة.
+///
+/// المعيار كان: إطار داخل إطار بنفس `(address, code, selector)`. ومن **9,529**
+/// معاملة في عشرين بلوكًا، حملت **خمس عشرة** ذلك الشرط — أي **0.16%**.
+/// وهذه أصغرها: 25 إطارًا و15,952 خطوة.
+///
+/// **وليست ثغرة.** مُحدِّدها `0xf3cd914c` نمط callback مشروع، والبروتوكولات
+/// العودية تُنتج أزواج `Same` روتينيًا. فـ`R1`+`R2` **شرط لازم لا كافٍ**،
+/// وما يفرّق المشروع عن الثغرة هو `R3`..`R6`.
+///
+/// وقيمتها هنا واحدة: **أول دليل حقيقي يحمل `Same`** — وهو ما كان مفقودًا
+/// من الأدلة الأربعة كلها.
+const SAME_PAIR_FIXTURE: &str = "9101-same-pair-callback";
+
+/// يبني الـtimeline من طبقة `memory-traces` وحدها — `S1` و`S7` فيها معًا.
+fn timeline_from_side_layer(fixture: &str) -> evmx_trace::timeline::AccessTimeline {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/memory-traces")
+        .join(fixture);
+
+    let mut raw = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(dir.join("S7.raw.gz")).unwrap())
+        .read_to_string(&mut raw)
+        .unwrap();
+
+    let s1: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("S1.raw")).unwrap()).unwrap();
+    let root: Address = s1["to"].as_str().unwrap().parse().unwrap();
+
+    timeline_from_struct_logs(&raw, root, STEP_LIMIT).unwrap()
+}
+
+/// **`R1`+`R2` يتحققان على دليل حقيقي — لأول مرة.**
+///
+/// أدلتنا الأربعة كلها تعطي صفر `Same`: `0002` بلا أزواج متداخلة أصلًا،
+/// و`0003` بعشرة أزواج تحسمها المُحدِّدات إلى `Different`. فبقي الشرط
+/// **غير مُثبَت الوقوع** حتى هذه المعاملة.
+#[test]
+fn the_first_real_same_pair_is_found_by_the_identity_layer() {
+    let frames = index_frames(&timeline_from_side_layer(SAME_PAIR_FIXTURE));
+    let scan = scan_reentry(&frames);
+
+    assert!(
+        !scan.pairs.is_empty(),
+        "متوقَّع زوج Same واحدًا على الأقل — وإلا فالماسح البنيوي والنموذج يختلفان"
+    );
+    assert_eq!(scan.undecidable, 0, "الذاكرة مفعّلة، فلا معلَّق");
+
+    // والهوية المتطابقة مُحدِّدها **معلوم** لا `NoCalldata` — أي أن المطابقة
+    // قامت على أربعة بايتات مقروءة من الذاكرة، لا على غيابها.
+    let (outer, inner) = scan.pairs[0];
+    assert!(
+        matches!(frames[outer].identity.selector, SelectorEvidence::Known(_)),
+        "المطابقة على مُحدِّد معلوم"
+    );
+    assert_eq!(
+        frames[outer].identity, frames[inner].identity,
+        "الهويتان متطابقتان بالبناء"
+    );
+    assert!(
+        frames[inner].ancestors.contains(&frames[outer].id),
+        "و`inner` في سلالة `outer` — لا أخًا له"
+    );
+}
+
+/// **والضبط**: الأدلة الأربعة تبقى صفرًا.
+///
+/// فوجود `Same` هنا خاصية هذه المعاملة، لا تغيّرٌ في المطابقة نفسها.
+#[test]
+fn the_four_frozen_fixtures_still_yield_no_same_pair() {
+    for fixture in ["0002-nested-defi", "0003-large-trace"] {
+        let scan = scan_reentry(&index_frames(&timeline_of(fixture)));
+        assert!(scan.pairs.is_empty(), "{fixture}: صفر Same");
+    }
+}

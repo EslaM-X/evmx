@@ -23,6 +23,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Fixture,
+    # وضعٌ ثانٍ: معاملة ليست fixture بعد. يُلتقط معها S1 وS4 ليكتفي
+    # الاختبار بهذه الطبقة — عنوان الجذر من S1، والتحقق التفاضلي من S4.
+    [string]$TxHash,
     [string]$RepoRoot,
     [string]$OutDir,
     [string]$Url = 'https://docs-demo.quiknode.pro/',
@@ -41,9 +44,14 @@ if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'tests/fixtures/memory-traces'
 
 Initialize-Tls
 
-$srcDir = Join-Path $RepoRoot "tests/fixtures/tx/$Fixture/sources"
-$s1 = Get-Content (Join-Path $srcDir 'S1.raw') -Raw -Encoding UTF8 | ConvertFrom-Json
-$txHash = $s1.hash
+if ($TxHash) {
+    $txHash = $TxHash
+}
+else {
+    $srcDir = Join-Path $RepoRoot "tests/fixtures/tx/$Fixture/sources"
+    $s1 = Get-Content (Join-Path $srcDir 'S1.raw') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $txHash = $s1.hash
+}
 
 New-Item -ItemType Directory -Force -Path (Join-Path $OutDir $Fixture) | Out-Null
 
@@ -55,6 +63,23 @@ $body = @{
     jsonrpc = '2.0'; id = 1; method = 'debug_traceTransaction'
     params  = @($txHash, @{ enableMemory = $true; disableStack = $false; disableStorage = $false })
 } | ConvertTo-Json -Depth 6 -Compress
+
+if ($TxHash) {
+    foreach ($side in @(
+            @{ id = 'S1'; method = 'eth_getTransactionByHash'; p = @($txHash) },
+            @{ id = 'S4'; method = 'debug_traceTransaction'; p = @($txHash, @{ tracer = 'callTracer' }) })) {
+        $b = @{ jsonrpc = '2.0'; id = 1; method = $side.method; params = $side.p } |
+            ConvertTo-Json -Depth 6 -Compress
+        $r = Invoke-WebRequest -Uri $Url -Method Post -Body $b `
+            -ContentType 'application/json' -TimeoutSec $TimeoutSec -UseBasicParsing
+        $slice = Get-RawResultSlice $r.Content
+        [System.IO.File]::WriteAllBytes(
+            (Join-Path $OutDir "$Fixture/$($side.id).raw"),
+            [System.Text.Encoding]::UTF8.GetBytes($slice))
+        Write-Host ("  {0} · {1:N0} بايت" -f $side.id, $slice.Length)
+        Start-Sleep -Milliseconds 400
+    }
+}
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $resp = Invoke-WebRequest -Uri $Url -Method Post -Body $body `
@@ -93,6 +118,7 @@ $manifest = [pscustomobject]@{
     schema        = '1'
     note          = 'structLogs captured with enableMemory=true. Stored OUTSIDE sources/ because sources/ is frozen and enters content_hash. Hash is over the UNCOMPRESSED payload.'
     fixture       = $Fixture
+    tx_hash       = $txHash
     id            = 'S7'
     method        = 'debug_traceTransaction'
     tracer        = 'structLogs'
