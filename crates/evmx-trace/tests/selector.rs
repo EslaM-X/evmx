@@ -319,3 +319,185 @@ fn the_side_layer_evidence_matches_its_recorded_hash() {
         "طول الحمولة"
     );
 }
+
+// ═══════════════════════ التحقق التفاضلي على دليل الطبقة الجانبية
+
+/// دليل `9103` — الذي يثبت أن سلسلة **تنجو** من تقييد `R1`/`R2`.
+///
+/// وقيمته كلها معلَّقة على مُحدِّداته: الزوج `Same` لا يقوم إلا بها. فتُتحقَّق
+/// هنا بالمصدر المستقل نفسه — `input` في `callTracer` المُلتقَط معه.
+const SURVIVING: &str = "9103-same-pair-surviving-chain";
+
+/// إطار في `callTracer` **بلا نظير** في `structLogs` — وحيدٌ ومُفسَّر.
+///
+/// هدفه حساب بلا شفرة: `eth_getCode` عند بلوك المعاملة يعطي **صفر بايت**.
+/// وgeth لا يرفع العمق لنداءٍ لا شفرة له، فلا يظهر في `structLogs`، بينما
+/// `callTracer` يسجّله. فالفارق **خاصية أداتين**، لا نقصٌ في الدليل.
+///
+/// ولذلك يُثبَّت العدد: فارقٌ ثانٍ يعني شيئًا آخر، ويجب أن يُوقِف الاختبار.
+const CODELESS_TARGET: &str = "0x396343362be2a4da1ce0c1c210945346fb82aa49";
+
+fn side_dir(fixture: &str) -> PathBuf {
+    root().join("tests/fixtures/memory-traces").join(fixture)
+}
+
+fn side_calls(fixture: &str) -> Vec<(Address, SelectorEvidence)> {
+    let raw = gunzip(side_dir(fixture).join("S7.raw.gz"));
+    let s1: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(side_dir(fixture).join("S1.raw")).unwrap())
+            .unwrap();
+    let to: Address = s1["to"].as_str().unwrap().parse().unwrap();
+
+    timeline_from_struct_logs(&raw, to, STEP_LIMIT)
+        .unwrap()
+        .events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            AccessKind::CallEnter { code, selector, .. } => Some((*code, *selector)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn side_tracer_frames(fixture: &str) -> Vec<(Address, Option<[u8; 4]>)> {
+    let tree: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(side_dir(fixture).join("S4.raw")).unwrap())
+            .unwrap();
+
+    fn walk(node: &serde_json::Value, out: &mut Vec<(Address, Option<[u8; 4]>)>) {
+        let Some(children) = node.get("calls").and_then(|c| c.as_array()) else {
+            return;
+        };
+        for c in children {
+            let to: Address = c["to"].as_str().unwrap().parse().unwrap();
+            let sel = c["input"]
+                .as_str()
+                .unwrap_or("0x")
+                .strip_prefix("0x")
+                .and_then(|h| {
+                    if h.len() < 8 {
+                        return None;
+                    }
+                    let mut b = [0u8; 4];
+                    for (i, s) in b.iter_mut().enumerate() {
+                        *s = u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()?;
+                    }
+                    Some(b)
+                });
+            out.push((to, sel));
+            walk(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&tree, &mut out);
+    out
+}
+
+fn agrees(theirs: &(Address, Option<[u8; 4]>), mine: &(Address, SelectorEvidence)) -> bool {
+    theirs.0 == mine.0
+        && match mine.1 {
+            SelectorEvidence::Known(b) => theirs.1 == Some(b),
+            SelectorEvidence::NoCalldata => theirs.1.is_none(),
+            SelectorEvidence::Unavailable => false,
+        }
+}
+
+/// **مُحدِّدات `9103` تطابق `callTracer` الخاص بها، إطارًا إطارًا.**
+///
+/// والمحاذاة **تقدُّمية لا بالطول**: كل إطار من الذاكرة يجب أن يجد نظيره
+/// بالترتيب، وما يُتخطّى يُحصى. فاختلافٌ حقيقي إما يفشل المطابقة وإما يرفع
+/// عدد المُتخطَّى — ولا يمرّ بمصادفة.
+#[test]
+fn the_surviving_chain_fixture_agrees_with_its_own_call_tracer() {
+    let mine = side_calls(SURVIVING);
+    let theirs = side_tracer_frames(SURVIVING);
+
+    assert!(!mine.is_empty(), "الدليل يحمل نداءات");
+
+    let mut skipped = Vec::new();
+    let mut i = 0usize;
+    for m in &mine {
+        while i < theirs.len() && !agrees(&theirs[i], m) {
+            skipped.push(theirs[i]);
+            i += 1;
+        }
+        assert!(
+            i < theirs.len(),
+            "إطار من الذاكرة بلا نظير في callTracer: {:?} {:?}",
+            m.0,
+            m.1
+        );
+        i += 1;
+    }
+    while i < theirs.len() {
+        skipped.push(theirs[i]);
+        i += 1;
+    }
+
+    assert_eq!(
+        skipped.len(),
+        1,
+        "فارق واحد متوقَّع (نداء إلى حساب بلا شفرة)، وُجد {skipped:?}"
+    );
+    assert_eq!(skipped[0].0, CODELESS_TARGET.parse::<Address>().unwrap());
+    assert_eq!(skipped[0].1, None, "النداء المتخطَّى بلا calldata");
+}
+
+/// وكلها مشتقّة فعلًا — فالمطابقة أعلاه ليست فراغًا.
+#[test]
+fn the_surviving_chain_fixture_has_real_selectors() {
+    let calls = side_calls(SURVIVING);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(_, s)| matches!(s, SelectorEvidence::Unavailable))
+            .count(),
+        0,
+        "الذاكرة مفعّلة فلا عذر لـUnavailable"
+    );
+    assert!(
+        calls
+            .iter()
+            .filter(|(_, s)| matches!(s, SelectorEvidence::Known(_)))
+            .count()
+            > 0,
+        "ومنها مشتقّ فعلًا"
+    );
+}
+
+/// **وكل دليل في الطبقة الجانبية يطابق هاشه** — لا `0002` وحده.
+///
+/// الطبقة خارج `content_hash`، فحاجزها الوحيد `raw_sha256`. ودليلٌ جديد بلا
+/// هذا الفحص يدخل المستودع موثوقًا بلا سبب.
+#[test]
+fn every_side_layer_fixture_matches_its_recorded_hash() {
+    let base = root().join("tests/fixtures/memory-traces");
+    let mut checked = 0usize;
+
+    for entry in std::fs::read_dir(&base).unwrap() {
+        let dir = entry.unwrap().path();
+        let manifest_path = dir.join("manifest.json");
+        if !manifest_path.exists() {
+            continue;
+        }
+        let manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        let payload = gunzip(dir.join(manifest["stored_as"].as_str().unwrap()));
+
+        assert_eq!(
+            format!("0x{:x}", Sha256::digest(payload.as_bytes())),
+            manifest["raw_sha256"].as_str().unwrap(),
+            "{} على القرص يخالف هاشه المسجَّل",
+            dir.display()
+        );
+        assert_eq!(
+            payload.len() as u64,
+            manifest["payload_bytes"].as_u64().unwrap(),
+            "{} طول الحمولة",
+            dir.display()
+        );
+        checked += 1;
+    }
+
+    assert!(checked >= 4, "أربعة أدلة على الأقل، فُحص {checked}");
+}

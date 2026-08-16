@@ -339,3 +339,70 @@ fn the_richer_fixture_is_still_not_a_candidate() {
         "وُجد {outcome:?}"
     );
 }
+
+// ═════════════════════════ سلسلة **تنجو** من التقييد
+
+/// ودليل ثالث يسدّ ما عجز عنه الاثنان: سلسلة **تعبر** التقييد إلى `R3`..`R5`.
+///
+/// # لماذا لم يكفِ `9102`
+///
+/// فيه زوج `Same` وخمس سلاسل، وينتهي التقييد بـ**صفر**. فهو يثبت أن الحاجز
+/// **يمنع**، ولا يثبت أنه **يمرِّر**. والفرق هو الفرق بين حارسٍ يعمل وحارسٍ
+/// معطَّل يرفض كل شيء: كلاهما يعطي صفرًا، ولا اختبار يفرّق بينهما.
+///
+/// # وما يثبته هذا
+///
+/// `7 -> 1`. فالتقييد **حصر** (7 ≠ 1) و**أبقى** (1 ≠ 0) معًا. ولا يمرّ هذا
+/// الاختبار على حاجزٍ يرفض كل شيء، ولا على حاجزٍ لا يفعل شيئًا.
+///
+/// # وحدّ الادعاء
+///
+/// أن السلسلة **دخلت** التقييم اللاحق — لا أن حكمها صحيح، ولا أنها ثغرة.
+const SURVIVING_CHAIN: &str = "9103-same-pair-surviving-chain";
+
+/// أعداد مقيسة من Rust على `S7` — لا من الفرز الخارجي.
+///
+/// والفرق ليس شكليًا: الفرز الذي عثر على هذا الدليل قال `بعد = 28`، وهو
+/// يَعُدّ السلسلة مرةً لكل زوج إطارين يطابقها، بينما `chains_in_scope`
+/// **يرشِّح** فيبقى العدد ≤ 7. فالرقم المعتمد ما قاسه المنفِّذ.
+const CHAINS_BEFORE: usize = 7;
+const CHAINS_AFTER: usize = 1;
+
+/// **التقييد يحصر ويُبقي — الاتجاهان معًا.**
+#[test]
+fn the_restriction_narrows_the_search_without_emptying_it() {
+    let t = timeline_from_memory_layer(SURVIVING_CHAIN);
+    let scan = scan_reentry(&index_frames(&t));
+
+    assert_eq!(scan.pairs.len(), 1, "زوج Same واحد");
+    assert_eq!(scan.undecidable, 0, "الذاكرة مفعّلة فلا مُحدِّد غائب");
+
+    let before = ReentrancyClassic.chain_count_unrestricted(&t);
+    let after = ReentrancyClassic.chain_count_within_pairs(&t);
+
+    assert_eq!(before, CHAINS_BEFORE);
+    assert_eq!(
+        after, CHAINS_AFTER,
+        "سلسلة واحدة تقع على عنوان الزوج وبين دخول إطاريه"
+    );
+    assert!(after < before, "التقييد يحصر فعلًا");
+    assert!(after > 0, "**ولا يُفرغ** — وهذا ما لم يثبته 9102");
+}
+
+/// **والسلسلة الناجية تُقيَّم فعلًا** — لا تُعَدّ ثم تُهمَل.
+///
+/// `run` يمرّرها على [`negate`], فتصمد أمام النفي الصريح، فيخرج
+/// `INCONCLUSIVE` بعددها. وهذا هو **أثر الوصل في الحكم**: لولا المرور بها
+/// لخرج `NO_READ_CALL_WRITE_STRUCTURE` كما في `9102`.
+///
+/// **وليس هذا اكتشافًا.** `INCONCLUSIVE` تصريحٌ بأن الدليل لا يكفي: `R6`
+/// محجوب. و`PATTERN_CANDIDATE` هنا كان سيكون إخفاقًا.
+#[test]
+fn the_surviving_chain_reaches_the_downstream_rules() {
+    match ReentrancyClassic.run(&timeline_from_memory_layer(SURVIVING_CHAIN)) {
+        Outcome::Inconclusive {
+            reason: InconclusiveReason::SelectorUnavailable { surviving_chains },
+        } => assert_eq!(surviving_chains, CHAINS_AFTER),
+        other => panic!("متوقَّع INCONCLUSIVE بسلسلة ناجية، وُجد {other:?}"),
+    }
+}
