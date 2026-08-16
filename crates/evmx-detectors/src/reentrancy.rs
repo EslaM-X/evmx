@@ -22,7 +22,9 @@
 
 use crate::{Detector, InconclusiveReason, NoFindingReason, Outcome};
 use evmx_core::{Address, B256};
-use evmx_trace::timeline::{AccessKind, AccessTimeline, CallKind, ExitOutcome, TimelineFrameId};
+use evmx_trace::timeline::{
+    AccessKind, AccessTimeline, CallKind, ExitOutcome, SelectorEvidence, TimelineFrameId,
+};
 
 pub struct ReentrancyClassic;
 
@@ -66,6 +68,140 @@ impl Detector for ReentrancyClassic {
                 .expect("لا سلسلة صامدة ⇒ كلها منفيّة"),
         }
     }
+}
+
+/// هوية إطار كما يعرّفها `R1`: `(address, code_address, selector)`.
+///
+/// # طبقةٌ مُثبَتة، **غير موصولة بالحكم بعد**
+///
+/// [`Detector::run`] لا يستدعي هذه الطبقة اليوم. والسبب مقيس لا احترازي:
+/// وضعُها بوابةَ خروج مبكرة جعل مسارات النفي الصريح — `OnlyStaticCallsBetween`
+/// و`ExternalCallReverted` و`GuardDetected` — **غير قابلة للوصول** على كل
+/// مدخلاتنا، إذ لا تداخل بنفس الهوية في أيٍّ منها. فستة اختبارات قائمة صارت
+/// تعطي حكمًا واحدًا.
+///
+/// وذلك **إعادة تعريف لعقد الـdetector**، لا إضافةَ شرط. فتُبنى الطبقة
+/// وتُختبَر وحدها، ويُؤجَّل وصلها إلى حين وجود زوج `Same` حقيقي يُبرهن على
+/// سلوكها داخل المسار.
+///
+/// `03 §6` يعيّن `F_outer` بهذه الثلاثة، و`R2` يطلب إطارًا لاحقًا **بنفسها**.
+/// فالهوية تُبنى أولًا، ثم يُبحث عن العلاقة — لا العكس.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameIdentity {
+    /// صاحب التخزين. يبقى للمستدعي في `DELEGATECALL`/`CALLCODE`.
+    pub address: Address,
+    /// عنوان الشفرة المنفَّذة.
+    pub code: Address,
+    pub selector: SelectorEvidence,
+}
+
+/// نتيجة مقارنة هويتين — **ثلاثية**، كالمُحدِّد نفسه.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityMatch {
+    Same,
+    Different,
+    /// العنوان والشفرة يتطابقان، والمُحدِّد **غائب عن الدليل** في أحدهما.
+    Undecidable,
+}
+
+/// # القاعدة الحاكمة
+///
+/// * `Known(x)` ↔ `Known(x)` ⇒ تطابق.
+/// * `NoCalldata` ↔ `NoCalldata` ⇒ **تطابق** — هوية معلومة `(code, بلا
+///   بيانات)`، وهي شكل الـreentrancy عبر `fallback`. ومعاملتها حاجزًا تُسقط
+///   أشهر أنماطها.
+/// * `Unavailable` طرفًا ⇒ **`Undecidable`** — لا تطابق ولا تخالف. وتحويلها
+///   إلى أيٍّ منهما يخلط «لا نعرف» بـ«لا يوجد».
+///
+/// والعنوان والشفرة يُفحصان **أولًا**: اختلافهما يحسم `Different` بلا حاجة
+/// إلى المُحدِّد إطلاقًا.
+pub fn match_identity(a: &FrameIdentity, b: &FrameIdentity) -> IdentityMatch {
+    if a.address != b.address || a.code != b.code {
+        return IdentityMatch::Different;
+    }
+    match (a.selector, b.selector) {
+        (SelectorEvidence::Unavailable, _) | (_, SelectorEvidence::Unavailable) => {
+            IdentityMatch::Undecidable
+        }
+        (SelectorEvidence::NoCalldata, SelectorEvidence::NoCalldata) => IdentityMatch::Same,
+        (SelectorEvidence::Known(x), SelectorEvidence::Known(y)) if x == y => IdentityMatch::Same,
+        _ => IdentityMatch::Different,
+    }
+}
+
+/// إطار دخل فعلًا، بهويته وسلالته.
+#[derive(Debug, Clone)]
+pub struct IndexedFrame {
+    pub id: TimelineFrameId,
+    pub identity: FrameIdentity,
+    /// أسلافه من الجذر إلى المُصدِر — يجيب «هل هذا داخل ذاك؟».
+    pub ancestors: Vec<TimelineFrameId>,
+}
+
+/// يفهرس الإطارات بالمرور على الأحداث، وبناء مكدس السلالة من
+/// `CallEnter`/`CallExit`.
+///
+/// السلالة لا تُشتق من `frame` وحده: حقلُ الحدث هو **المستدعى**، ولا يقول من
+/// أصدره. والمكدس هو ما يعطي العلاقة.
+pub fn index_frames(t: &AccessTimeline) -> Vec<IndexedFrame> {
+    let mut out = Vec::new();
+    let mut stack: Vec<TimelineFrameId> = Vec::new();
+
+    for event in &t.events {
+        match &event.kind {
+            AccessKind::CallEnter {
+                to, code, selector, ..
+            } => {
+                out.push(IndexedFrame {
+                    id: event.frame,
+                    identity: FrameIdentity {
+                        address: *to,
+                        code: *code,
+                        selector: *selector,
+                    },
+                    ancestors: stack.clone(),
+                });
+                stack.push(event.frame);
+            }
+            AccessKind::CallExit { .. } => {
+                stack.pop();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// حصيلة `R1`+`R2`.
+pub struct ReentryScan {
+    /// أزواج `(فهرس outer, فهرس inner)` تطابقت هويتاهما، و`inner` في سلالة
+    /// `outer`.
+    pub pairs: Vec<(usize, usize)>,
+    /// أزواج مرشَّحة تعذّر حسمها لغياب المُحدِّد.
+    pub undecidable: usize,
+}
+
+/// `R1` + `R2`: إطار لاحق **في سلالة** `F_outer` بنفس الهوية.
+///
+/// و«في السلالة» شرط لا تجميل: نداءان متتاليان لنفس العقد **إخوة**، ولا
+/// إعادة دخول بينهما. الخلط بينهما مصدر false positive مباشر.
+pub fn scan_reentry(frames: &[IndexedFrame]) -> ReentryScan {
+    let mut pairs = Vec::new();
+    let mut undecidable = 0usize;
+
+    for (oi, outer) in frames.iter().enumerate() {
+        for (ii, inner) in frames.iter().enumerate() {
+            if oi == ii || !inner.ancestors.contains(&outer.id) {
+                continue;
+            }
+            match match_identity(&outer.identity, &inner.identity) {
+                IdentityMatch::Same => pairs.push((oi, ii)),
+                IdentityMatch::Undecidable => undecidable += 1,
+                IdentityMatch::Different => {}
+            }
+        }
+    }
+    ReentryScan { pairs, undecidable }
 }
 
 /// سلسلة `R4 → R3 → R5` على `(عنوان, slot)` واحد.
