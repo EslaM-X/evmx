@@ -25,8 +25,10 @@ use std::path::PathBuf;
 
 const STEP_LIMIT: usize = 100_000;
 
-/// `0003` — مقيس: عشرة أزواج متداخلة بنفس `(address, code)`، وكلها يتضمن
-/// أحد طرفيها `Unavailable` لأن `S6` بلا ذاكرة.
+/// `0003` — مقيس: عشرة أزواج متداخلة بنفس `(address, code)`.
+///
+/// بـ`S6` (بلا ذاكرة) كلها `Undecidable`. وبـ`S7` (بذاكرة) كلها
+/// **`Different`** — أي أن **لا إعادة دخول حقيقية** في هذا الدليل.
 const NESTED_PAIRS_IN_0003: usize = 10;
 
 fn addr(byte: u8) -> Address {
@@ -180,4 +182,112 @@ fn the_lineage_is_actually_reconstructed() {
         frames.iter().any(|f| !f.ancestors.is_empty()),
         "أطر متداخلة موجودة — وإلا فالمكدس لا يُبنى"
     );
+}
+
+// ═══════════════════════════ الجواب بالمُحدِّدات الحقيقية
+
+/// يبني الـtimeline من `S7` — الطبقة المنفصلة، بذاكرة مفعّلة.
+fn timeline_with_memory(fixture: &str) -> evmx_trace::timeline::AccessTimeline {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+
+    let mut raw = String::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open(
+            base.join("tests/fixtures/memory-traces")
+                .join(fixture)
+                .join("S7.raw.gz"),
+        )
+        .unwrap(),
+    )
+    .read_to_string(&mut raw)
+    .unwrap();
+
+    let s1: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            base.join("tests/fixtures/tx")
+                .join(fixture)
+                .join("sources/S1.raw"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let root: Address = s1["to"].as_str().unwrap().parse().unwrap();
+
+    timeline_from_struct_logs(&raw, root, STEP_LIMIT).unwrap()
+}
+
+/// **الجواب: لا إعادة دخول في `0003`.**
+///
+/// الأزواج العشرة كانت `Undecidable` بلا ذاكرة. وبالمُحدِّدات الحقيقية صارت
+/// **عشرة `Different` وصفر `Same`**: نفس العقد بدوالّ مختلفة — تداخلٌ عادي
+/// لا إعادة دخول.
+///
+/// وهذا يثبت قيمة المُحدِّد بأقوى مما يثبتها تطابق: **حسم عشرة معلَّقات دفعةً
+/// واحدة، في اتجاه النفي**. ولولاه لبقيت عشر إعادات دخول محتملة بلا جواب.
+///
+/// وأثره العملي: `0003` **لا يبرّر** وصل طبقة الهوية بالـpipeline — لا مسار
+/// `Same` فيه ليُبرهن عليه.
+#[test]
+fn real_selectors_resolve_all_ten_pairs_to_different() {
+    let frames = index_frames(&timeline_with_memory("0003-large-trace"));
+
+    let mut same = 0usize;
+    let mut different = 0usize;
+    let mut undecidable = 0usize;
+
+    for (i, outer) in frames.iter().enumerate() {
+        for (j, inner) in frames.iter().enumerate() {
+            if i == j || !inner.ancestors.contains(&outer.id) {
+                continue;
+            }
+            if outer.identity.address != inner.identity.address
+                || outer.identity.code != inner.identity.code
+            {
+                continue;
+            }
+            match match_identity(&outer.identity, &inner.identity) {
+                IdentityMatch::Same => same += 1,
+                IdentityMatch::Different => different += 1,
+                IdentityMatch::Undecidable => undecidable += 1,
+            }
+        }
+    }
+
+    assert_eq!(same, 0, "لا إعادة دخول حقيقية في 0003");
+    assert_eq!(different, NESTED_PAIRS_IN_0003, "العشرة كلها منفيّة حسمًا");
+    assert_eq!(undecidable, 0, "والذاكرة مفعّلة، فلا معلَّق");
+
+    let scan = scan_reentry(&frames);
+    assert!(scan.pairs.is_empty());
+    assert_eq!(scan.undecidable, 0);
+}
+
+/// **وقاعدة «بلا بيانات ≠ بهذه البيانات» تُطلق على دليل حقيقي.**
+///
+/// زوجان من العشرة طرفاهما `Known` و`NoCalldata`. وكانت هذه القاعدة مُختبَرة
+/// بمدخل مُصنَّع وحده — فصارت مرصودة في تنفيذ فعلي على mainnet.
+#[test]
+fn known_versus_no_calldata_fires_on_real_evidence() {
+    let frames = index_frames(&timeline_with_memory("0003-large-trace"));
+
+    let mixed = frames
+        .iter()
+        .enumerate()
+        .flat_map(|(i, outer)| {
+            frames.iter().enumerate().filter_map(move |(j, inner)| {
+                (i != j
+                    && inner.ancestors.contains(&outer.id)
+                    && outer.identity.address == inner.identity.address
+                    && outer.identity.code == inner.identity.code
+                    && matches!(
+                        (outer.identity.selector, inner.identity.selector),
+                        (SelectorEvidence::Known(_), SelectorEvidence::NoCalldata)
+                            | (SelectorEvidence::NoCalldata, SelectorEvidence::Known(_))
+                    ))
+                .then_some((outer, inner))
+            })
+        })
+        .count();
+
+    assert_eq!(mixed, 2, "زوجان مختلطان في 0003");
 }
