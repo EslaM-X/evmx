@@ -34,7 +34,16 @@ impl Detector for ReentrancyClassic {
     }
 
     fn run(&self, timeline: &AccessTimeline) -> Outcome {
-        let chains = collect_chains(timeline);
+        // `R1`+`R2` يعيّنان الإطارين. ووجودهما **يقيّد نطاق البحث** عن
+        // السلسلة، ولا يحسم المخرَج: غيابهما يترك المسار القائم كما هو،
+        // فلا حكم سابق يتغيّر لمجرد دخول هذه الطبقة.
+        let frames = index_frames(timeline);
+        let scan = scan_reentry(&frames);
+
+        let mut chains = collect_chains(timeline);
+        if !scan.pairs.is_empty() {
+            chains.retain(|c| within_reentry(c, &frames, &scan.pairs));
+        }
         if chains.is_empty() {
             return Outcome::NoFinding {
                 reason: NoFindingReason::NoReadCallWriteStructure,
@@ -134,6 +143,8 @@ pub fn match_identity(a: &FrameIdentity, b: &FrameIdentity) -> IdentityMatch {
 pub struct IndexedFrame {
     pub id: TimelineFrameId,
     pub identity: FrameIdentity,
+    /// موضع حدث الدخول — يحدّ **مدى** السلسلة بين الإطارين.
+    pub enter_at: usize,
     /// أسلافه من الجذر إلى المُصدِر — يجيب «هل هذا داخل ذاك؟».
     pub ancestors: Vec<TimelineFrameId>,
 }
@@ -147,13 +158,14 @@ pub fn index_frames(t: &AccessTimeline) -> Vec<IndexedFrame> {
     let mut out = Vec::new();
     let mut stack: Vec<TimelineFrameId> = Vec::new();
 
-    for event in &t.events {
+    for (at, event) in t.events.iter().enumerate() {
         match &event.kind {
             AccessKind::CallEnter {
                 to, code, selector, ..
             } => {
                 out.push(IndexedFrame {
                     id: event.frame,
+                    enter_at: at,
                     identity: FrameIdentity {
                         address: *to,
                         code: *code,
@@ -244,6 +256,47 @@ fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
         });
     }
     out
+}
+
+impl ReentrancyClassic {
+    /// عدد السلاسل **قبل** التقييد — للاختبار وحده.
+    ///
+    /// مكشوفة لأن أثر الوصل لا يُقاس من الخارج بغيرها: الحكم النهائي قد
+    /// يتطابق مع التقييد وبدونه، فيمرّ اختبار التكامل **فارغًا**. وقد وقع
+    /// ذلك فعلًا على دليل بلا سلاسل.
+    pub fn chain_count_unrestricted(&self, t: &AccessTimeline) -> usize {
+        collect_chains(t).len()
+    }
+
+    /// وعددها **بعد** حصرها في أزواج إعادة الدخول.
+    pub fn chain_count_within_pairs(&self, t: &AccessTimeline) -> usize {
+        let frames = index_frames(t);
+        let scan = scan_reentry(&frames);
+        if scan.pairs.is_empty() {
+            return collect_chains(t).len();
+        }
+        collect_chains(t)
+            .into_iter()
+            .filter(|c| within_reentry(c, &frames, &scan.pairs))
+            .count()
+    }
+}
+
+/// هل تقع السلسلة **داخل** زوج إعادة دخول؟
+///
+/// `03 §6` يضع `R4` و`R3` و`R5` على تخزين `F_outer`، و`F_inner` داخل شجرة
+/// `R3`. فالسلسلة المعتبَرة هي ما كان على **عنوان الزوج** وبين **دخول
+/// الإطارين**.
+///
+/// وهذا **تقييد نطاق لا حكم**: لا يُسقط سلسلة إلى نفي، ولا يرفع أخرى إلى
+/// إشارة. يحصر البحث حيث يعني `R1`+`R2` شيئًا.
+fn within_reentry(chain: &Chain, frames: &[IndexedFrame], pairs: &[(usize, usize)]) -> bool {
+    pairs.iter().any(|(oi, ii)| {
+        let (outer, inner) = (&frames[*oi], &frames[*ii]);
+        chain.addr == outer.identity.address
+            && chain.read >= outer.enter_at
+            && chain.call <= inner.enter_at
+    })
 }
 
 /// النفي الصريح — كل ما لا يحتاج `selector`.

@@ -19,6 +19,7 @@
 
 use evmx_core::Address;
 use evmx_detectors::reentrancy::ReentrancyClassic;
+use evmx_detectors::reentrancy::{index_frames, scan_reentry};
 use evmx_detectors::{Detector, InconclusiveReason, NoFindingReason, Outcome};
 use evmx_trace::timeline::{AccessTimeline, timeline_from_struct_logs};
 use std::io::Read;
@@ -233,4 +234,108 @@ fn the_same_structure_without_any_negation_is_inconclusive() {
         } => assert_eq!(surviving_chains, 1),
         other => panic!("متوقَّع Inconclusive، وُجد {other:?}"),
     }
+}
+
+// ═════════════════════════════ تكامل على زوج `Same` حقيقي
+
+/// معاملة من mainnet تحمل زوج إطارين **متطابقي الهوية** — `R1`+`R2`
+/// يتحققان عليها فعلًا، وهو ما لا يقع في الأدلة الأربعة.
+///
+/// **لكنها بلا سلسلة `R4→R3→R5` واحدة.** فتقييد النطاق لا يجد ما يقيّده،
+/// والحكم واحد بالوصل وبدونه. أُبقيت لأنها تثبت وقوع `Same`، ولا تُستعمل
+/// لإثبات الوصل.
+const SAME_PAIR: &str = "9101-same-pair-callback";
+
+/// ومعاملة ثانية تحمل **الخاصيتين معًا**: زوج `Same` **وسبع سلاسل**.
+///
+/// وهي وحدها ما يستطيع إثبات أن الوصل يفعل شيئًا: بلا سلاسل يكون التقييد
+/// شفرةً ميتة، ويمرّ اختبار التكامل فارغًا.
+const SAME_PAIR_WITH_CHAINS: &str = "9102-same-pair-with-chains";
+
+fn timeline_from_memory_layer(fixture: &str) -> AccessTimeline {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/memory-traces")
+        .join(fixture);
+
+    let mut raw = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(dir.join("S7.raw.gz")).unwrap())
+        .read_to_string(&mut raw)
+        .unwrap();
+
+    let s1: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("S1.raw")).unwrap()).unwrap();
+    let root: Address = s1["to"].as_str().unwrap().parse().unwrap();
+
+    timeline_from_struct_logs(&raw, root, STEP_LIMIT).unwrap()
+}
+
+/// **أول مرور فعلي عبر `R1`/`R2` داخل المسار.**
+///
+/// الأدلة الأربعة تعطي صفر `Same`، فطبقة الهوية كانت تمرّ بلا أثر. وهذه
+/// المعاملة تحمل زوجًا حقيقيًا، فتُفعِّل تقييد النطاق ثم تُكمل إلى `R3`..`R5`
+/// القائمة.
+///
+/// **والمطلوب أنها تبقى سلبية.** `Same` شرط لازم لا كافٍ: مُحدِّدها نمط
+/// callback مشروع، والبروتوكولات العودية تُنتجه روتينيًا. فخروج
+/// `PATTERN_CANDIDATE` منها **إخفاق لا إنجاز**.
+#[test]
+fn a_real_same_pair_passes_r1_r2_and_still_yields_no_candidate() {
+    let outcome = ReentrancyClassic.run(&timeline_from_memory_layer(SAME_PAIR));
+
+    assert!(
+        !matches!(outcome, Outcome::PatternCandidate(_)),
+        "زوج Same وحده لا يكفي لإشارة — وُجد {outcome:?}"
+    );
+}
+
+/// **والضبط الذي يمنع الاختبار أعلاه من المرور فارغًا.**
+///
+/// لو لم يوجد زوج `Same` أصلًا لمرّ الأول بلا أن يمسّ الطبقة. وهذا يثبت أن
+/// المسار **دخلها فعلًا**: زوج واحد على الأقل، ومُحدِّده معلوم.
+#[test]
+fn the_wiring_is_actually_exercised_by_this_fixture() {
+    let frames = index_frames(&timeline_from_memory_layer(SAME_PAIR));
+    let scan = scan_reentry(&frames);
+
+    assert!(
+        !scan.pairs.is_empty(),
+        "الدليل يحمل زوجًا — وإلا فالتكامل صوري"
+    );
+    assert_eq!(scan.undecidable, 0, "الذاكرة مفعّلة");
+}
+
+/// **الحارس الذي يثبت أن الوصل ليس شكليًا.**
+///
+/// هذا الدليل يحمل زوج `Same` **وسلاسل** معًا. فتقييد النطاق يجد ما يقيّده،
+/// وأثره يظهر في الحكم.
+///
+/// وتعطيلُ التقييد — كأن يُتجاهل `scan.pairs` — يغيّر المخرَج، فيسقط هذا
+/// الاختبار. وذلك ما يفرّق الاستدعاء الفعلي عن الشفرة الميتة.
+#[test]
+fn restricting_the_search_to_the_reentry_pair_changes_the_outcome() {
+    let t = timeline_from_memory_layer(SAME_PAIR_WITH_CHAINS);
+
+    // السلاسل قبل التقييد — من المسار القائم بلا مساس.
+    let unrestricted = ReentrancyClassic.chain_count_unrestricted(&t);
+    let scan = scan_reentry(&index_frames(&t));
+
+    assert!(!scan.pairs.is_empty(), "الدليل يحمل زوج Same");
+    assert!(unrestricted > 0, "ويحمل سلاسل — وإلا فلا شيء ليُقيَّد");
+
+    let restricted = ReentrancyClassic.chain_count_within_pairs(&t);
+    assert!(
+        restricted < unrestricted,
+        "التقييد يجب أن يحصر النطاق فعلًا: {restricted} من {unrestricted}"
+    );
+}
+
+/// **ويبقى سلبيًا.** `Same` + سلاسل لا يكفيان لإشارة: `R6` غير مُقيَّم،
+/// و`E4`/`E5` يحتاجان `F_inner` غير المبنيّ. فخروج مرشَّح هنا **إخفاق**.
+#[test]
+fn the_richer_fixture_is_still_not_a_candidate() {
+    let outcome = ReentrancyClassic.run(&timeline_from_memory_layer(SAME_PAIR_WITH_CHAINS));
+    assert!(
+        !matches!(outcome, Outcome::PatternCandidate(_)),
+        "وُجد {outcome:?}"
+    );
 }
