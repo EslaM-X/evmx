@@ -37,13 +37,7 @@ impl Detector for ReentrancyClassic {
         // `R1`+`R2` يعيّنان الإطارين. ووجودهما **يقيّد نطاق البحث** عن
         // السلسلة، ولا يحسم المخرَج: غيابهما يترك المسار القائم كما هو،
         // فلا حكم سابق يتغيّر لمجرد دخول هذه الطبقة.
-        let frames = index_frames(timeline);
-        let scan = scan_reentry(&frames);
-
-        let mut chains = collect_chains(timeline);
-        if !scan.pairs.is_empty() {
-            chains.retain(|c| within_reentry(c, &frames, &scan.pairs));
-        }
+        let chains = chains_in_scope(timeline);
         if chains.is_empty() {
             return Outcome::NoFinding {
                 reason: NoFindingReason::NoReadCallWriteStructure,
@@ -258,27 +252,37 @@ fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
     out
 }
 
+/// السلاسل المعتبَرة — **المصدر الوحيد للتقييد**.
+///
+/// يستعملها [`Detector::run`] والعدّاد المكشوف للاختبار معًا. وتكرارُ المنطق
+/// في الاثنين كان عيبًا حقيقيًا: طفرةٌ تُعطّل التقييد في `run` وحده لم تُسقط
+/// اختبارًا واحدًا، لأن العدّاد يحسبه بنسخته الخاصة. فالحارس كان يحرس
+/// دالةً مساعدة لا الوصل.
+fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
+    let frames = index_frames(t);
+    let scan = scan_reentry(&frames);
+
+    let mut chains = collect_chains(t);
+    // `R1`+`R2` يعيّنان الإطارين، ووجودهما **يقيّد نطاق البحث** لا يحسم
+    // المخرَج. وغيابهما يترك المسار القائم كما هو.
+    if !scan.pairs.is_empty() {
+        chains.retain(|c| within_reentry(c, &frames, &scan.pairs));
+    }
+    chains
+}
+
 impl ReentrancyClassic {
     /// عدد السلاسل **قبل** التقييد — للاختبار وحده.
-    ///
-    /// مكشوفة لأن أثر الوصل لا يُقاس من الخارج بغيرها: الحكم النهائي قد
-    /// يتطابق مع التقييد وبدونه، فيمرّ اختبار التكامل **فارغًا**. وقد وقع
-    /// ذلك فعلًا على دليل بلا سلاسل.
     pub fn chain_count_unrestricted(&self, t: &AccessTimeline) -> usize {
         collect_chains(t).len()
     }
 
-    /// وعددها **بعد** حصرها في أزواج إعادة الدخول.
+    /// وعددها **بعد** التقييد، **بالمسار نفسه الذي يستعمله `run`**.
+    ///
+    /// المرور بـ[`chains_in_scope`] لا بنسخة ثانية هو ما يجعل هذا العدّاد
+    /// حارسًا للوصل، لا لدالة موازية.
     pub fn chain_count_within_pairs(&self, t: &AccessTimeline) -> usize {
-        let frames = index_frames(t);
-        let scan = scan_reentry(&frames);
-        if scan.pairs.is_empty() {
-            return collect_chains(t).len();
-        }
-        collect_chains(t)
-            .into_iter()
-            .filter(|c| within_reentry(c, &frames, &scan.pairs))
-            .count()
+        chains_in_scope(t).len()
     }
 }
 
