@@ -26,6 +26,7 @@
 
 use evmx_core::Address;
 use evmx_trace::timeline::{AccessKind, SelectorEvidence, timeline_from_struct_logs};
+use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -34,6 +35,11 @@ const STEP_LIMIT: usize = 100_000;
 
 /// عدد النداءات في `0002` — مقيس، ومطابق لعدد إطارات `callTracer`.
 const EXPECTED_CALLS: usize = 20;
+
+/// `0003` — مقيس: 30 إطارًا دخل، منها **اثنان** بـ`argsLength = 0`.
+const LARGE_FIXTURE: &str = "0003-large-trace";
+const LARGE_FRAMES: usize = 30;
+const LARGE_NO_CALLDATA: usize = 2;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -219,4 +225,97 @@ fn enabling_memory_changes_the_evidence_not_the_model() {
     let a: Vec<Address> = calls(&with_memory()).iter().map(|(t, _)| *t).collect();
     let b: Vec<Address> = calls(&without_memory()).iter().map(|(t, _)| *t).collect();
     assert_eq!(a, b, "تسلسل عناوين الشفرة متطابق في الالتقاطين");
+}
+
+// ═══════════════════════════ `NoCalldata` ليست `Unavailable`
+
+/// **أهم اختبار في التمييز الثلاثي.**
+///
+/// `0003` بلا ذاكرة يعطي الحالتين **في تتبّع واحد**:
+///
+/// * نداءان بـ`argsLength = 0` ⇒ [`SelectorEvidence::NoCalldata`] — و`0`
+///   حقيقة مقروءة من **المكدس**، تصحّ بذاكرة وبدونها.
+/// * وثمانية وعشرون بـ`argsLength ≥ 4` ⇒ [`SelectorEvidence::Unavailable`] —
+///   المُحدِّد موجود ولا نراه.
+///
+/// ولو انعكس ترتيب الفحصين في المنتِج لصار النداءان `Unavailable` — أي
+/// «لا نعرف» بدل «لا يوجد»، وهو تحويلُ نقصِ دليل إلى حقيقة عن العالم.
+///
+/// و`argsLength = 0` ليس حالة هامشية: هو **شكل الـfallback** الذي تعود عبره
+/// الـreentrancy الكلاسيكية. فمعاملته حاجزًا تُسقط أشهر أنماطها.
+#[test]
+fn zero_length_calldata_is_no_calldata_not_unavailable() {
+    let raw = gunzip(
+        root()
+            .join("tests/fixtures/tx")
+            .join(LARGE_FIXTURE)
+            .join("sources/S6.raw.gz"),
+    );
+    let s1: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root()
+                .join("tests/fixtures/tx")
+                .join(LARGE_FIXTURE)
+                .join("sources/S1.raw"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let to: Address = s1["to"].as_str().unwrap().parse().unwrap();
+
+    let mut no_calldata = 0usize;
+    let mut unavailable = 0usize;
+    let mut known = 0usize;
+
+    for event in timeline_from_struct_logs(&raw, to, STEP_LIMIT)
+        .unwrap()
+        .events
+    {
+        if let AccessKind::CallEnter { selector, .. } = event.kind {
+            match selector {
+                SelectorEvidence::NoCalldata => no_calldata += 1,
+                SelectorEvidence::Unavailable => unavailable += 1,
+                SelectorEvidence::Known(_) => known += 1,
+            }
+        }
+    }
+
+    assert_eq!(
+        no_calldata, LARGE_NO_CALLDATA,
+        "نداءان بلا بيانات — يُعرفان من المكدس وحده"
+    );
+    assert_eq!(
+        unavailable,
+        LARGE_FRAMES - LARGE_NO_CALLDATA,
+        "والباقي مُحدِّده موجود ولا نراه"
+    );
+    assert_eq!(known, 0, "لا ذاكرة في S6، فلا مُحدِّد مشتقّ");
+}
+
+// ═══════════════════════════ سلامة الدليل الجانبي
+
+/// **`S7` خارج `sources/`، فخارج `content_hash`.**
+///
+/// وحاجزه الوحيد ضد تبديل صامت هو `raw_sha256` في manifest-ه. واختبارٌ يقرأ
+/// الملف بلا فحص هاشه يثق في القرص — وهي الثقة التي بُني المشروع على نزعها.
+#[test]
+fn the_side_layer_evidence_matches_its_recorded_hash() {
+    let dir = root().join("tests/fixtures/memory-traces").join(FIXTURE);
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
+
+    let payload = with_memory();
+    let digest = Sha256::digest(payload.as_bytes());
+    let computed = format!("0x{digest:x}");
+
+    assert_eq!(
+        computed,
+        manifest["raw_sha256"].as_str().unwrap(),
+        "S7 على القرص يخالف الهاش المسجَّل"
+    );
+    assert_eq!(
+        payload.len() as u64,
+        manifest["payload_bytes"].as_u64().unwrap(),
+        "طول الحمولة"
+    );
 }
