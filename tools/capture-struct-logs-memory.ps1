@@ -81,6 +81,24 @@ if ($TxHash) {
     }
 }
 
+# ── مرجع مستقل لعدد الخطوات، قبل الالتقاط الثقيل ───────────────────────
+#
+# `Invoke-WebRequest` **يقتطع** الردود الكبيرة صامتًا. ووقع ذلك فعلًا: ردٌّ
+# من 461 ميجابايت وصل منقوصًا عند 279، فأنتج `Get-RawResultSlice` قطعةً
+# **متوازنة الأقواس وصالحة JSON وناقصة** — 45,283 خطوة من 79,009.
+#
+# ومرّ لأن الفحص الوحيد كان «حقول memory > 0»، وهو يصدق على المقتطَع.
+#
+# فالمرجع يُجلب أولًا بلا ذاكرة (أخفّ بكثير)، ويُشترط تطابق العدد.
+$refBody = @{ jsonrpc = '2.0'; id = 1; method = 'debug_traceTransaction'
+              params = @($txHash, @{}) } | ConvertTo-Json -Depth 6 -Compress
+$refResp = Invoke-WebRequest -Uri $Url -Method Post -Body $refBody `
+    -ContentType 'application/json' -TimeoutSec $TimeoutSec -UseBasicParsing
+$refSteps = Count-Substring -Haystack (Get-RawResultSlice $refResp.Content) -Needle '"op":'
+Write-Host ("مرجع بلا ذاكرة : {0:N0} خطوة" -f $refSteps) -ForegroundColor DarkGray
+# المزوّد يحدّ نداءات التتبّع بواحد في الثانية.
+Start-Sleep -Seconds 3
+
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $resp = Invoke-WebRequest -Uri $Url -Method Post -Body $body `
     -ContentType 'application/json' -TimeoutSec $TimeoutSec -UseBasicParsing
@@ -99,6 +117,15 @@ $withMem = Count-Substring -Haystack $payload -Needle '"memory":'
 
 if ($withMem -eq 0) {
     throw "صفر حقل memory — الالتقاط لم يُفعّل الذاكرة، ولا يُخزَّن دليل لا يحمل ما التُقط لأجله"
+}
+
+# الحارس الحاسم: عددٌ ناقص = ردٌّ مقتطع، ولا يُخزَّن.
+if ($steps -ne $refSteps) {
+    throw ("عدد الخطوات {0:N0} يخالف المرجع {1:N0} — الردّ مقتطع. " -f $steps, $refSteps) +
+          "لا يُخزَّن دليل ناقص يبدو كاملًا. الحدّ العملي لـInvoke-WebRequest نحو 280 ميجابايت."
+}
+if ($withMem -ne $steps) {
+    throw ("حقول memory {0:N0} تخالف الخطوات {1:N0}" -f $withMem, $steps)
 }
 
 $stored = 'S7.raw'
@@ -129,6 +156,7 @@ $manifest = [pscustomobject]@{
     payload_bytes = $bytes.LongLength
     on_disk_bytes = $onDisk
     steps         = $steps
+    reference_steps = $refSteps
     steps_with_memory = $withMem
     raw_sha256    = $rawHash
     latency_ms    = [int]$sw.Elapsed.TotalMilliseconds
