@@ -224,6 +224,7 @@ fn delegatecall_keeps_the_storage_owner_and_swaps_the_code() {
                 to,
                 code,
                 kind: CallKind::DelegateCall,
+                ..
             } => Some((*from, *to, *code)),
             _ => None,
         })

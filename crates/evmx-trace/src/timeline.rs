@@ -53,6 +53,35 @@ pub struct AccessEvent {
     pub kind: AccessKind,
 }
 
+/// المُحدِّد (`selector`) للنداء — **ثلاثي، لا `Option`**.
+///
+/// # لماذا ليس `Option<[u8; 4]>`
+///
+/// الغياب سببان **مختلفان جوهريًا**، و`None` يخلطهما:
+///
+/// * `NoCalldata` — **حقيقة عن النداء**: طوله أقل من أربعة بايتات، فلا
+///   مُحدِّد فيه أصلًا. تحويلُ قيمة إلى عقد بلا بيانات مثاله.
+/// * `Unavailable` — **نقص في الدليل**: الذاكرة غائبة عن الالتقاط، فالمُحدِّد
+///   موجود ولا نراه.
+///
+/// خلطهما يحوّل «لا نعرف» إلى «لا يوجد» — وهو بعينه ما بُني `F-b` لمنعه.
+///
+/// # وأثره على `R1`/`R2`
+///
+/// `03 §6` يعرّف `F_outer` بـ`(code_address, selector)`. فمطابقة إطارين
+/// تصحّ حين يتفق مُحدِّداهما **أو حين يكون كلاهما `NoCalldata`** — إذ تلك
+/// هوية معلومة `(code_address, بلا بيانات)`، وهي شكل الـreentrancy الكلاسيكية
+/// عبر `fallback`. أما `Unavailable` فلا يطابق شيئًا ولا ينفي شيئًا.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectorEvidence {
+    /// أربعة بايتات مقروءة من الذاكرة عند خطوة النداء.
+    Known([u8; 4]),
+    /// `argsLength < 4` — لا مُحدِّد، وهذا **معلوم** لا مجهول.
+    NoCalldata,
+    /// الذاكرة غائبة عن الالتقاط (`S6` بلا `enableMemory`).
+    Unavailable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccessKind {
     /// دخول إطار. `code` يختلف عن `to` في `DELEGATECALL`/`CALLCODE` وحدهما
@@ -66,6 +95,9 @@ pub enum AccessKind {
         to: Address,
         code: Address,
         kind: CallKind,
+        /// من ذاكرة خطوة النداء. `Unavailable` على الأدلة الملتقَطة بلا
+        /// `enableMemory` — راجع [`SelectorEvidence`].
+        selector: SelectorEvidence,
     },
     /// خروج إطار، بما استُنتج من آخر opcode قبل هبوط العمق.
     CallExit { outcome: ExitOutcome },
@@ -260,7 +292,7 @@ struct Builder {
     /// تحويل ETH إلى حساب بلا شفرة لا ينشئ إطار تنفيذ (`docs/12 §5.2`).
     /// البائت لا يُستهلَك خطأً لأن أي ارتفاع مسبوق مباشرةً بنداء يكتب فوقه —
     /// وهو `M-2`، مقيس 51/51.
-    pending: Option<(Address, Address, Address, CallKind)>,
+    pending: Option<(Address, Address, Address, CallKind, SelectorEvidence)>,
     next_frame: u32,
     /// آخر قيمة معروفة لكل `(عنوان, slot)` — المصدر الوحيد لـ`old` (`T-4`).
     seen: HashMap<(Address, B256), B256>,
@@ -315,7 +347,7 @@ impl Builder {
         }
         // ارتفاع العمق ⇒ دخول الإطار الذي أعلن عنه النداء السابق مباشرةً.
         if self.stack.len() < depth
-            && let Some((from, to, code, kind)) = self.pending.take()
+            && let Some((from, to, code, kind, selector)) = self.pending.take()
         {
             let id = TimelineFrameId(self.next_frame);
             self.next_frame += 1;
@@ -329,6 +361,7 @@ impl Builder {
                     to,
                     code,
                     kind,
+                    selector,
                 },
             });
         }
@@ -341,17 +374,31 @@ impl Builder {
             "SELFDESTRUCT" => return Err(TimelineError::SelfDestruct { step: index }),
             "CALL" | "STATICCALL" | "DELEGATECALL" | "CALLCODE" => {
                 let callee = address_at(step, index, &op, 2)?;
+                let selector = selector_at(step, index, &op)?;
                 // `DELEGATECALL`/`CALLCODE` يبقيان صاحب التخزين ويبدّلان الشفرة.
                 self.pending = Some(match op.as_str() {
-                    "CALL" => (current.storage, callee, callee, CallKind::Call),
-                    "STATICCALL" => (current.storage, callee, callee, CallKind::StaticCall),
+                    "CALL" => (current.storage, callee, callee, CallKind::Call, selector),
+                    "STATICCALL" => (
+                        current.storage,
+                        callee,
+                        callee,
+                        CallKind::StaticCall,
+                        selector,
+                    ),
                     "DELEGATECALL" => (
                         current.storage,
                         current.storage,
                         callee,
                         CallKind::DelegateCall,
+                        selector,
                     ),
-                    _ => (current.storage, current.storage, callee, CallKind::CallCode),
+                    _ => (
+                        current.storage,
+                        current.storage,
+                        callee,
+                        CallKind::CallCode,
+                        selector,
+                    ),
                 });
             }
             "SLOAD" => {
@@ -423,6 +470,84 @@ fn u64_field(step: &JsonValue, key: &'static str, index: usize) -> Result<u64, T
             step: index,
             field: key,
         })
+}
+
+/// المُحدِّد من ذاكرة خطوة النداء.
+///
+/// موضع `argsOffset`/`argsLength` على المكدس يختلف بالعملية: `CALL` و
+/// `CALLCODE` تحملان `value` بينهما، والأخريان لا.
+///
+/// | العملية | `argsOffset` | `argsLength` |
+/// |---|---|---|
+/// | `CALL` · `CALLCODE` | 4 | 5 |
+/// | `STATICCALL` · `DELEGATECALL` | 3 | 4 |
+///
+/// والذاكرة كلمات من 32 بايت تُوصَل ثم يُقتطع منها `[off .. off+4]`.
+///
+/// **ولا يُخمَّن شيء**: غياب `memory` يعطي [`SelectorEvidence::Unavailable`]،
+/// وطولٌ أقل من أربعة يعطي [`SelectorEvidence::NoCalldata`]. والفرق بينهما
+/// معنويّ لا شكليّ.
+fn selector_at(
+    step: &JsonValue,
+    index: usize,
+    op: &str,
+) -> Result<SelectorEvidence, TimelineError> {
+    let (off_pos, len_pos) = match op {
+        "CALL" | "CALLCODE" => (4, 5),
+        _ => (3, 4),
+    };
+
+    let offset = stack_usize(step, index, op, off_pos)?;
+    let length = stack_usize(step, index, op, len_pos)?;
+    if length < 4 {
+        return Ok(SelectorEvidence::NoCalldata);
+    }
+
+    let Some(JsonValue::Array(words)) = step.get("memory") else {
+        return Ok(SelectorEvidence::Unavailable);
+    };
+
+    // الذاكرة كلمات 32 بايت. البايت رقم `offset` يقع في الكلمة `offset / 32`.
+    let mut out = [0u8; 4];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let byte = offset + i;
+        let Some(word) = words.get(byte / 32).and_then(JsonValue::as_str) else {
+            return Ok(SelectorEvidence::Unavailable);
+        };
+        let hex = word.strip_prefix("0x").unwrap_or(word);
+        let at = (byte % 32) * 2;
+        let Some(pair) = hex.get(at..at + 2) else {
+            return Ok(SelectorEvidence::Unavailable);
+        };
+        *slot = u8::from_str_radix(pair, 16).map_err(|_| TimelineError::MalformedStep {
+            step: index,
+            field: "memory",
+        })?;
+    }
+    Ok(SelectorEvidence::Known(out))
+}
+
+/// عنصر مكدس كعدد. يُرفض ما لا يسعه `usize` بدل أن يُقتطع صامتًا.
+fn stack_usize(
+    step: &JsonValue,
+    index: usize,
+    op: &str,
+    from_top: usize,
+) -> Result<usize, TimelineError> {
+    let word = word_at(step, index, op, from_top)?;
+    let bytes = word.0;
+    if bytes[..24].iter().any(|b| *b != 0) {
+        return Err(TimelineError::MalformedStep {
+            step: index,
+            field: "stack",
+        });
+    }
+    let mut n = [0u8; 8];
+    n.copy_from_slice(&bytes[24..]);
+    usize::try_from(u64::from_be_bytes(n)).map_err(|_| TimelineError::MalformedStep {
+        step: index,
+        field: "stack",
+    })
 }
 
 /// العنصر رقم `from_top` من أعلى المكدس، مطبَّعًا إلى 32 بايت.
