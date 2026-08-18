@@ -23,7 +23,7 @@
 //!   معاملات إنشاء العقود.
 
 use crate::TraceError;
-use evmx_core::{Address, B256, JsonValue};
+use evmx_core::{Address, B256, JsonValue, U256};
 use std::collections::HashMap;
 
 /// من أنتج هذا الـtimeline. جزء من البنية عمدًا (`docs/03 §5`): مصداقية أي
@@ -98,6 +98,27 @@ pub enum AccessKind {
         /// من ذاكرة خطوة النداء. `Unavailable` على الأدلة الملتقَطة بلا
         /// `enableMemory` — راجع [`SelectorEvidence`].
         selector: SelectorEvidence,
+        /// القيمة **المُمرَّرة في النداء** — معاملُ العملية، لا `msg.value`.
+        ///
+        /// | العملية | الحال |
+        /// |---|---|
+        /// | `CALL` · `CALLCODE` | `Some(v)` — معامل صريح على المكدس |
+        /// | `DELEGATECALL` · `STATICCALL` | `None` — **لا معامل للقيمة** |
+        ///
+        /// و`None` تعني «العملية لا تحمل هذا المعامل»، لا «تعذّرت القراءة»:
+        /// فشلُ قراءة المكدس يوقف البناء بخطأ كسائر الحقول الإلزامية.
+        ///
+        /// # ولماذا معامل النداء لا `msg.value`
+        ///
+        /// `msg.value` داخل `DELEGATECALL` **موروثة** من المُستدعِي، وسلسلة
+        /// الوراثة تنتهي عند إطار الجذر — وقيمته في المعاملة نفسها، لا في
+        /// `structLogs`. فتمثيلها هنا يوجب `None` عند كل تفويض من الجذر،
+        /// ويخلط «موروثة ونعرفها» بـ«موروثة ولا نعرفها».
+        ///
+        /// ومعامل النداء **مقروء من الأثر وحده**، وهو ما يعنيه `E1` في
+        /// `03 §6`: هل حمل هذا النداء الخارجي أثيرًا؟ و`STATICCALL` ممنوعة
+        /// من نقل القيمة أصلًا (`EIP-214`)، و`DELEGATECALL` بلا معامل.
+        value: Option<U256>,
     },
     /// خروج إطار، بما استُنتج من آخر opcode قبل هبوط العمق.
     CallExit { outcome: ExitOutcome },
@@ -292,7 +313,7 @@ struct Builder {
     /// تحويل ETH إلى حساب بلا شفرة لا ينشئ إطار تنفيذ (`docs/12 §5.2`).
     /// البائت لا يُستهلَك خطأً لأن أي ارتفاع مسبوق مباشرةً بنداء يكتب فوقه —
     /// وهو `M-2`، مقيس 51/51.
-    pending: Option<(Address, Address, Address, CallKind, SelectorEvidence)>,
+    pending: Option<PendingCall>,
     next_frame: u32,
     /// آخر قيمة معروفة لكل `(عنوان, slot)` — المصدر الوحيد لـ`old` (`T-4`).
     seen: HashMap<(Address, B256), B256>,
@@ -347,7 +368,14 @@ impl Builder {
         }
         // ارتفاع العمق ⇒ دخول الإطار الذي أعلن عنه النداء السابق مباشرةً.
         if self.stack.len() < depth
-            && let Some((from, to, code, kind, selector)) = self.pending.take()
+            && let Some(PendingCall {
+                from,
+                to,
+                code,
+                kind,
+                selector,
+                value,
+            }) = self.pending.take()
         {
             let id = TimelineFrameId(self.next_frame);
             self.next_frame += 1;
@@ -362,6 +390,7 @@ impl Builder {
                     code,
                     kind,
                     selector,
+                    value,
                 },
             });
         }
@@ -375,29 +404,45 @@ impl Builder {
             "CALL" | "STATICCALL" | "DELEGATECALL" | "CALLCODE" => {
                 let callee = address_at(step, index, &op, 2)?;
                 let selector = selector_at(step, index, &op)?;
+                // معامل القيمة موجود في `CALL`/`CALLCODE` وحدهما، وموضعه
+                // الثالث من قمة المكدس بعد `gas` و`to`.
+                let value = match op.as_str() {
+                    "CALL" | "CALLCODE" => Some(value_at(step, index, &op, 3)?),
+                    _ => None,
+                };
                 // `DELEGATECALL`/`CALLCODE` يبقيان صاحب التخزين ويبدّلان الشفرة.
                 self.pending = Some(match op.as_str() {
-                    "CALL" => (current.storage, callee, callee, CallKind::Call, selector),
-                    "STATICCALL" => (
+                    "CALL" => PendingCall::new(
+                        current.storage,
+                        callee,
+                        callee,
+                        CallKind::Call,
+                        selector,
+                        value,
+                    ),
+                    "STATICCALL" => PendingCall::new(
                         current.storage,
                         callee,
                         callee,
                         CallKind::StaticCall,
                         selector,
+                        value,
                     ),
-                    "DELEGATECALL" => (
+                    "DELEGATECALL" => PendingCall::new(
                         current.storage,
                         current.storage,
                         callee,
                         CallKind::DelegateCall,
                         selector,
+                        value,
                     ),
-                    _ => (
+                    _ => PendingCall::new(
                         current.storage,
                         current.storage,
                         callee,
                         CallKind::CallCode,
                         selector,
+                        value,
                     ),
                 });
             }
@@ -581,6 +626,49 @@ fn word_at(
         step: index,
         field: "stack",
     })
+}
+
+/// نداءٌ أُعلن عنه ولم يبدأ إطاره بعد.
+///
+/// بنيةٌ لا رباعية: ستة حقول متجانسة النوع (`Address` ثلاثًا) في رباعية
+/// مجهولة تُخطئ بالترتيب صامتةً.
+struct PendingCall {
+    from: Address,
+    to: Address,
+    code: Address,
+    kind: CallKind,
+    selector: SelectorEvidence,
+    value: Option<U256>,
+}
+
+impl PendingCall {
+    fn new(
+        from: Address,
+        to: Address,
+        code: Address,
+        kind: CallKind,
+        selector: SelectorEvidence,
+        value: Option<U256>,
+    ) -> Self {
+        Self {
+            from,
+            to,
+            code,
+            kind,
+            selector,
+            value,
+        }
+    }
+}
+
+/// كلمة المكدس كعدد 256-بت — بلا اقتطاع، بخلاف [`stack_usize`].
+fn value_at(
+    step: &JsonValue,
+    index: usize,
+    op: &str,
+    from_top: usize,
+) -> Result<U256, TimelineError> {
+    Ok(U256::from_be_bytes(word_at(step, index, op, from_top)?.0))
 }
 
 fn address_at(
