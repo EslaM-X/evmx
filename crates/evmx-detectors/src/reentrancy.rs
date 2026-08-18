@@ -223,6 +223,22 @@ struct Chain {
     write: usize,
 }
 
+/// وقائع سلسلة `R4 → R3 → R5` كما بناها [`collect_chains`] — **للاختبار**.
+///
+/// [`Chain`] خاصّة عمدًا: لا يبني الحكمُ شيئًا على مواضع الأحداث. وهذه نسخة
+/// للقراءة وحدها، تُخرِج ما يكفي للتحقق من **مضمون** `R3` لا من عدده.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainFacts {
+    pub addr: Address,
+    pub slot: B256,
+    /// موضع `R4` — القراءة.
+    pub read: usize,
+    /// موضع `R3` — النداء الخارجي بين القراءة والكتابة.
+    pub call: usize,
+    /// موضع `R5` — الكتابة.
+    pub write: usize,
+}
+
 /// `R4` قراءة، ثم `R3` نداء **صادر من العنوان نفسه**، ثم `R5` كتابة لنفس
 /// الـslot. الترتيب بـ`seq` كما تشترط `03 §6`.
 fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
@@ -286,6 +302,25 @@ impl ReentrancyClassic {
     /// حارسًا للوصل، لا لدالة موازية.
     pub fn chain_count_within_pairs(&self, t: &AccessTimeline) -> usize {
         chains_in_scope(t).len()
+    }
+
+    /// ووقائعها — **بالمسار نفسه أيضًا**.
+    ///
+    /// العدّاد وحده لا يثبت `R3`: «سلسلة واحدة نجت» لا يقول إن النداء بينهما
+    /// صادرٌ من صاحب التخزين، ولا أنه يقع بين القراءة والكتابة. وإعادةُ
+    /// اشتقاق السلسلة داخل الاختبار هي عين العطب الذي أسقط هذا العدّاد نفسه
+    /// من قبل: حارسٌ يحرس نسخته لا الشفرة.
+    pub fn chains_in_scope_facts(&self, t: &AccessTimeline) -> Vec<ChainFacts> {
+        chains_in_scope(t)
+            .iter()
+            .map(|c| ChainFacts {
+                addr: c.addr,
+                slot: c.slot,
+                read: c.read,
+                call: c.call,
+                write: c.write,
+            })
+            .collect()
     }
 }
 

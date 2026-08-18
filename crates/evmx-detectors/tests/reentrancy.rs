@@ -21,7 +21,7 @@ use evmx_core::Address;
 use evmx_detectors::reentrancy::ReentrancyClassic;
 use evmx_detectors::reentrancy::{index_frames, scan_reentry};
 use evmx_detectors::{Detector, InconclusiveReason, NoFindingReason, Outcome};
-use evmx_trace::timeline::{AccessTimeline, timeline_from_struct_logs};
+use evmx_trace::timeline::{AccessKind, AccessTimeline, CallKind, timeline_from_struct_logs};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -405,4 +405,111 @@ fn the_surviving_chain_reaches_the_downstream_rules() {
         } => assert_eq!(surviving_chains, CHAINS_AFTER),
         other => panic!("متوقَّع INCONCLUSIVE بسلسلة ناجية، وُجد {other:?}"),
     }
+}
+
+// ═════════════════════════ `R3` — النداء الخارجي، **مضمونًا لا عددًا**
+
+/// وقائع السلسلة الناجية في `9103` — مقيسة من المنفِّذ عبر
+/// [`ReentrancyClassic::chains_in_scope_facts`].
+///
+/// | الموضع | الحدث | |
+/// |---|---|---|
+/// | `3` | `SLOAD` | `0x2aae…eda10` · slot `8` |
+/// | `6` | `CALL` | **منه** إلى WETH · `a9059cbb` |
+/// | `196` | `SSTORE` | نفس `(العنوان, الـslot)` |
+///
+/// وهو نمط `UniswapV2Pair::swap` حرفيًا: قراءة الاحتياطيات (slot `8` يحزم
+/// `reserve0`/`reserve1`/`blockTimestampLast`)، ثم تحويل الرمز خارجًا، ثم
+/// `_update`. فالبنية **حقيقية وشائعة ومشروعة** — وحمايتها مُعامِل `lock`
+/// الذي لا يرصده [`guard_detected`] اليوم.
+///
+/// ولذلك يبقى الحكم `INCONCLUSIVE`: `R6` محجوب. ولو خرج `PATTERN_CANDIDATE`
+/// من هذا الدليل لكان **إيجابًا كاذبًا على عقد Uniswap**.
+const R3_READ: usize = 3;
+const R3_CALL: usize = 6;
+const R3_WRITE: usize = 196;
+
+/// نداءات النافذة `(read, write)`: أربعة من صاحب التخزين، وعشرون من غيره.
+const CALLS_BY_OWNER: usize = 4;
+const CALLS_BY_OTHERS: usize = 20;
+
+fn surviving_chain() -> (AccessTimeline, evmx_detectors::reentrancy::ChainFacts) {
+    let t = timeline_from_memory_layer(SURVIVING_CHAIN);
+    let facts = ReentrancyClassic.chains_in_scope_facts(&t);
+    assert_eq!(facts.len(), CHAINS_AFTER, "سلسلة ناجية واحدة");
+    let c = facts[0];
+    (t, c)
+}
+
+/// **`R3` نداءٌ خارجي صادر من صاحب التخزين، واقعٌ بين القراءة والكتابة.**
+///
+/// العدّ لا يمسّ أيًّا من الشرطين: «سلسلة واحدة نجت» يصدق ولو كان النداء
+/// صادرًا عن طرف ثالث، أو واقعًا خارج النافذة. فيُفحص الحدث نفسه.
+#[test]
+fn r3_is_an_external_call_issued_by_the_storage_owner_between_read_and_write() {
+    let (t, c) = surviving_chain();
+
+    assert_eq!(
+        (c.read, c.call, c.write),
+        (R3_READ, R3_CALL, R3_WRITE),
+        "مواضع السلسلة كما قاسها المنفِّذ"
+    );
+    assert!(c.read < c.call && c.call < c.write, "`R3` **بين** الطرفين");
+
+    // مرساة السلسلة: الطرفان على نفس `(العنوان, الـslot)`.
+    match &t.events[c.read].kind {
+        AccessKind::SLoad { addr, slot, .. } => {
+            assert_eq!((*addr, *slot), (c.addr, c.slot), "طرف القراءة")
+        }
+        other => panic!("الموضع {} ليس قراءة: {other:?}", c.read),
+    }
+    match &t.events[c.write].kind {
+        AccessKind::SStore { addr, slot, .. } => {
+            assert_eq!((*addr, *slot), (c.addr, c.slot), "طرف الكتابة")
+        }
+        other => panic!("الموضع {} ليست كتابة: {other:?}", c.write),
+    }
+
+    // و`R3` نفسه.
+    match &t.events[c.call].kind {
+        AccessKind::CallEnter { from, to, kind, .. } => {
+            assert_eq!(*from, c.addr, "**صادر من صاحب التخزين** — جوهر `R3`");
+            assert_ne!(*to, c.addr, "و**خارجي** — إلى غيره");
+            assert_eq!(*kind, CallKind::Call, "نداء ينقل التنفيذ ويسمح بالكتابة");
+        }
+        other => panic!("الموضع {} ليس نداءً: {other:?}", c.call),
+    }
+}
+
+/// **والضبط الذي يمنع الاختبار أعلاه من المرور بمصادفة.**
+///
+/// لو كانت كل نداءات النافذة صادرة عن صاحب التخزين، لصدق `from == addr`
+/// مهما فعل الشرط — ولَما أثبت شيئًا.
+///
+/// والمقيس: **أربعة** من صاحب التخزين مقابل **عشرين** من غيره. فاشتراط
+/// المصدر اختيارٌ فعلي بين أربعة وعشرين، لا وصفٌ للجميع.
+///
+/// ويُثبَّت كذلك أن المختار **أول** ما صدر عنه بعد القراءة — وهو ما تعنيه
+/// `position` في [`collect_chains`].
+#[test]
+fn the_window_holds_foreign_calls_that_r3_declines_to_count() {
+    let (t, c) = surviving_chain();
+
+    let calls: Vec<(usize, bool)> = (c.read + 1..c.write)
+        .filter_map(|i| match &t.events[i].kind {
+            AccessKind::CallEnter { from, .. } => Some((i, *from == c.addr)),
+            _ => None,
+        })
+        .collect();
+
+    let owner: Vec<usize> = calls.iter().filter(|(_, o)| *o).map(|(i, _)| *i).collect();
+    let others = calls.len() - owner.len();
+
+    assert_eq!(owner.len(), CALLS_BY_OWNER, "نداءات صاحب التخزين");
+    assert_eq!(others, CALLS_BY_OTHERS, "ونداءات غيره — يرفضها `R3`");
+    assert_eq!(
+        owner.first().copied(),
+        Some(c.call),
+        "المختار أول نداء صدر عن صاحب التخزين بعد القراءة"
+    );
 }
