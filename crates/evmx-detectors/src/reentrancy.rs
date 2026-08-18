@@ -142,6 +142,16 @@ pub struct IndexedFrame {
     pub identity: FrameIdentity,
     /// موضع حدث الدخول — يحدّ **مدى** السلسلة بين الإطارين.
     pub enter_at: usize,
+    /// وموضع خروجه — **`Option` عمدًا**.
+    ///
+    /// `None` تعني أن الأثر **لا يسجّل** خروجًا لهذا الإطار: تتبّعٌ بُتِر عند
+    /// حدّ الخطوات، أو إطارٌ لم يُغلَق. وهي «لا نعرف أين ينتهي»، لا «ينتهي
+    /// عند الصفر» ولا «ينتهي بنهاية الأثر».
+    ///
+    /// والفرق حامل: `R6` يسأل عمّا يقع **داخل** `F_inner`. ومدًى مفتوحٌ
+    /// يُعامَل كأنه ممتدّ إلى آخر الأثر يجعل كل قراءة لاحقة «داخله» — فيُنتج
+    /// إثباتًا من جهل.
+    pub exit_at: Option<usize>,
     /// أسلافه من الجذر إلى المُصدِر — يجيب «هل هذا داخل ذاك؟».
     pub ancestors: Vec<TimelineFrameId>,
 }
@@ -152,17 +162,29 @@ pub struct IndexedFrame {
 /// السلالة لا تُشتق من `frame` وحده: حقلُ الحدث هو **المستدعى**، ولا يقول من
 /// أصدره. والمكدس هو ما يعطي العلاقة.
 pub fn index_frames(t: &AccessTimeline) -> Vec<IndexedFrame> {
-    let mut out = Vec::new();
+    let mut out: Vec<IndexedFrame> = Vec::new();
     let mut stack: Vec<TimelineFrameId> = Vec::new();
+    // فهارس الإطارات المفتوحة في `out` — بها يُسنَد الخروج إلى صاحبه،
+    // مزاوجةً بنيوية بين الدخول والخروج.
+    //
+    // والبحث بالمعرّف **يكافئه اليوم**: `TimelineFrameId` يُزاد لكل إطار فلا
+    // يتكرر، و`CallExit` يحمل معرّف الخارج. وهذا **مقيس**: طفرةٌ تستبدل
+    // المكدس ببحثٍ بالمعرّف لا تُسقط اختبارًا واحدًا.
+    //
+    // فالاختيار هنا بنيوي لا تصحيحي، ولا تثبّته الاختبارات. وذُكر كي لا
+    // يُقرأ المكدس حارسًا لخطأ لا يقع.
+    let mut open: Vec<usize> = Vec::new();
 
     for (at, event) in t.events.iter().enumerate() {
         match &event.kind {
             AccessKind::CallEnter {
                 to, code, selector, ..
             } => {
+                open.push(out.len());
                 out.push(IndexedFrame {
                     id: event.frame,
                     enter_at: at,
+                    exit_at: None,
                     identity: FrameIdentity {
                         address: *to,
                         code: *code,
@@ -174,6 +196,10 @@ pub fn index_frames(t: &AccessTimeline) -> Vec<IndexedFrame> {
             }
             AccessKind::CallExit { .. } => {
                 stack.pop();
+                // خروجٌ بلا إطار مفتوح يُهمَل: الجذر لا يُسجَّل في `out`.
+                if let Some(i) = open.pop() {
+                    out[i].exit_at = Some(at);
+                }
             }
             _ => {}
         }

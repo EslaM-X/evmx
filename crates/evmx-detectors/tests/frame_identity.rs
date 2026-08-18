@@ -369,3 +369,138 @@ fn the_four_frozen_fixtures_still_yield_no_same_pair() {
         assert!(scan.pairs.is_empty(), "{fixture}: صفر Same");
     }
 }
+
+// ═══════════════════════ مدى الإطار — الشرط المفقود لـ`R6`
+
+/// مدى الزوج في `9103` — مقيس.
+const OUTER_SPAN: (usize, Option<usize>) = (0, Some(198));
+const INNER_SPAN: (usize, Option<usize>) = (129, Some(131));
+
+/// علاقات سلف-خلف في `9103`: أربعٌ وتسعون، كلها متعشّشة.
+const LINEAGE_RELATIONS: usize = 94;
+
+/// **`R6` يسأل عمّا يقع «داخل `F_inner`» — والداخل يحتاج طرفين.**
+///
+/// `enter_at` وحده يعطي البداية. وبلا نهاية يصير «داخله» = «بعده»، فتُحسب كل
+/// قراءة لاحقة في الأثر قراءةً داخل الإطار — وهو إثباتٌ من جهل.
+#[test]
+fn the_reentry_pair_has_a_bounded_span() {
+    let t = timeline_from_side_layer("9103-same-pair-surviving-chain");
+    let frames = index_frames(&t);
+    let scan = scan_reentry(&frames);
+
+    assert_eq!(scan.pairs.len(), 1);
+    let (oi, ii) = scan.pairs[0];
+    let (outer, inner) = (&frames[oi], &frames[ii]);
+
+    assert_eq!((outer.enter_at, outer.exit_at), OUTER_SPAN);
+    assert_eq!((inner.enter_at, inner.exit_at), INNER_SPAN);
+
+    // و`F_inner` مدًى ضيّق فعلًا — ثلاثة أحداث لا امتداد إلى آخر الأثر.
+    assert_eq!(
+        inner.exit_at.unwrap() - inner.enter_at,
+        2,
+        "الإطار الداخلي دخل وخرج سريعًا؛ ولو عُومل مداه مفتوحًا لابتلع 80 حدثًا بعده"
+    );
+    assert!(
+        inner.exit_at.unwrap() < t.events.len() - 1,
+        "وخروجه قبل نهاية الأثر — فالفرق بين المدى المحدود والمفتوح مقيس هنا"
+    );
+}
+
+/// **وكل إطار في كل دليل عندنا له خروج مسجَّل.**
+///
+/// فـ`None` ليست الحالة الشائعة التي نتساهل فيها؛ هي الاستثناء الذي يجب أن
+/// يُعامَل بحذر حين يقع.
+#[test]
+fn every_frame_in_the_current_evidence_closes() {
+    let side = [
+        "9101-same-pair-callback",
+        "9102-same-pair-with-chains",
+        "9103-same-pair-surviving-chain",
+    ];
+    let frozen = ["0002-nested-defi", "0003-large-trace"];
+
+    let mut total = 0usize;
+    for (name, t) in side
+        .iter()
+        .map(|n| (*n, timeline_from_side_layer(n)))
+        .chain(frozen.iter().map(|n| (*n, timeline_of(n))))
+    {
+        for f in index_frames(&t) {
+            let Some(exit) = f.exit_at else {
+                panic!("{name}: الإطار {:?} بلا خروج", f.id)
+            };
+            assert!(exit > f.enter_at, "{name}: الخروج بعد الدخول");
+            total += 1;
+        }
+    }
+    assert!(total > 100, "أطر كثيرة فُحصت فعلًا، وُجد {total}");
+}
+
+/// **والمَدَيات متعشّشة**: مدى كل إطار داخل مدى كل سلف من أسلافه.
+///
+/// وهذا ما يجعل «داخل `F_inner`» جملةً ذات معنى. ولو أُسنِد الخروج إلى إطار
+/// غير صاحبه لانكسر التعشيش هنا.
+#[test]
+fn spans_nest_within_their_ancestors() {
+    let t = timeline_from_side_layer("9103-same-pair-surviving-chain");
+    let frames = index_frames(&t);
+
+    let mut checked = 0usize;
+    for f in &frames {
+        let (Some(fe), fs) = (f.exit_at, f.enter_at) else {
+            continue;
+        };
+        for a in &f.ancestors {
+            let parent = frames
+                .iter()
+                .find(|x| x.id == *a)
+                .unwrap_or_else(|| panic!("سلف {a:?} غير مفهرس"));
+            let pe = parent.exit_at.expect("السلف مغلق");
+            assert!(
+                parent.enter_at < fs && fe < pe,
+                "مدى {:?} [{fs}..{fe}] ليس داخل {:?} [{}..{pe}]",
+                f.id,
+                parent.id,
+                parent.enter_at
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, LINEAGE_RELATIONS);
+}
+
+/// **وأثرٌ مبتور يُبقي المدى مفتوحًا — ولا يُخترع له نهاية.**
+///
+/// هذه ليست حالة نظرية: `867eb5a` وثّق التقاطًا اقتُطع صامتًا فأنتج JSON
+/// صالحًا وناقصًا. فإطارٌ دخل ولم يُغلَق هو **ما يبدو عليه** ذلك الاقتطاع في
+/// هذه الطبقة.
+///
+/// والصواب `None` — «لا نعرف أين ينتهي» — لا نهايةُ الأثر.
+#[test]
+fn an_unterminated_trace_leaves_the_span_open() {
+    const CALLEE: &str = "0x0000000000000000000000003333333333333333333333333333333333333333";
+    let raw = format!(
+        r#"{{"structLogs":[
+            {{"pc":0,"op":"CALL","gas":100,"gasCost":1,"depth":1,"stack":["0x0","0x0","0x0","{CALLEE}","0xffff"]}},
+            {{"pc":1,"op":"PUSH1","gas":99,"gasCost":1,"depth":2,"stack":[]}}
+        ],"gas":1,"failed":false,"returnValue":"0x"}}"#
+    );
+
+    let t = timeline_from_struct_logs(
+        &raw,
+        "0x2222222222222222222222222222222222222222"
+            .parse()
+            .unwrap(),
+        STEP_LIMIT,
+    )
+    .unwrap();
+
+    let frames = index_frames(&t);
+    assert_eq!(frames.len(), 1, "إطار واحد دخل");
+    assert_eq!(
+        frames[0].exit_at, None,
+        "دخل ولم يخرج — والمدى مفتوح، لا ممتدّ إلى آخر الأثر"
+    );
+}
