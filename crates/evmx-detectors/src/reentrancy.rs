@@ -25,8 +25,8 @@
 //! وحده، ونمط الحارس.
 
 use crate::{
-    Detector, InconclusiveReason, MissingEvidence, MissingStaleRead, NoFindingReason, Outcome,
-    UnknownStaleRead,
+    Detector, ExternalCall, Finding, InconclusiveReason, MissingStaleRead, NoFindingReason,
+    Outcome, Reentry, StaleRead, StateReadBeforeCall, StateWriteAfterCall, UnknownStaleRead,
 };
 use evmx_core::{Address, B256};
 use evmx_trace::timeline::{
@@ -53,22 +53,27 @@ impl Detector for ReentrancyClassic {
 
         let mut negated: Vec<NoFindingReason> = Vec::new();
         let mut undetermined: Vec<InconclusiveReason> = Vec::new();
-        let mut r6_satisfied = false;
+        let mut finding: Option<Finding> = None;
         // سلاسل صمدت **ولا زوج لها** — `R1`/`R2`/`R6` غير مُقيَّمة عليها.
         let mut unevaluated = 0usize;
 
-        for (chain, inner) in &scoped {
+        for Scoped { chain, pair } in &scoped {
             if let Some(reason) = negate(timeline, chain) {
                 negated.push(reason);
                 continue;
             }
-            let Some(ii) = inner else {
+            let Some((oi, ii)) = pair else {
                 unevaluated += 1;
                 continue;
             };
-            let inner_frame = &frames[*ii];
+            let (outer_frame, inner_frame) = (&frames[*oi], &frames[*ii]);
             match evaluate_r6(timeline, chain, inner_frame) {
-                StaleReadOutcome::Found { .. } => r6_satisfied = true,
+                // الشروط الستة كلها. و`E1`..`E5` كلها مقروءة من الأثر.
+                StaleReadOutcome::Found { at, value } => {
+                    finding.get_or_insert_with(|| {
+                        build_finding(timeline, chain, outer_frame, inner_frame, at, value)
+                    });
+                }
                 StaleReadOutcome::Absent(detail, _) => {
                     negated.push(NoFindingReason::NoStaleReadInInner {
                         inner: inner_frame.id,
@@ -84,15 +89,11 @@ impl Detector for ReentrancyClassic {
             }
         }
 
-        // الشروط الستة تحققت — **ولا تُصدَر إشارة**: `E1` يطلب `value` ولا
-        // يحمله `CallEnter`. و`Finding` ناقصٌ غير صالح بنيويًا (`03 §6`).
-        // فيُصرَّح بالنقص بدل اختراع الحقل.
-        if r6_satisfied {
-            return Outcome::Inconclusive {
-                reason: InconclusiveReason::EvidenceIncomplete {
-                    missing: MissingEvidence::ExternalCallValue,
-                },
-            };
+        // إشارةٌ بأدلتها الخمس. ولا تُبنى إلا هنا: `Finding` لا حقل اختياريًا
+        // فيه إلا ما هو اختياريٌّ في الواقع (`E1.value` · `E3.old`)، فبناؤه
+        // نفسه إنفاذٌ لـ`INV-1`.
+        if let Some(f) = finding {
+            return Outcome::PatternCandidate(Box::new(f));
         }
 
         // سلسلة واحدة لم يسقط أمامها نفيٌ صريح ولا زوج لها تكفي لمنع ادعاء
@@ -350,7 +351,7 @@ fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
 /// اختبارًا واحدًا، لأن العدّاد يحسبه بنسخته الخاصة. فالحارس كان يحرس
 /// دالةً مساعدة لا الوصل.
 fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
-    scoped_chains(t).1.into_iter().map(|(c, _)| c).collect()
+    scoped_chains(t).1.into_iter().map(|s| s.chain).collect()
 }
 
 /// السلاسل المعتبَرة، **ومع كلٍّ إطارها الداخلي** إن غطّاها زوج.
@@ -358,7 +359,7 @@ fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
 /// وهذا هو المصدر الوحيد: يستعمله [`Detector::run`] والعدّادات المكشوفة
 /// للاختبار. و`None` تعني «لا زوج أصلًا» — أي أن `R1`/`R2`/`R6` غير مُقيَّمة،
 /// لا أنها سقطت.
-fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, Vec<(Chain, Option<usize>)>) {
+fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, Vec<Scoped>) {
     let frames = index_frames(t);
     let scan = scan_reentry(&frames);
 
@@ -367,12 +368,24 @@ fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, Vec<(Chain, Option<u
         // `R1`+`R2` يعيّنان الإطارين، ووجودهما **يقيّد نطاق البحث** لا يحسم
         // المخرَج. وغيابهما يترك المسار القائم كما هو.
         if scan.pairs.is_empty() {
-            out.push((chain, None));
-        } else if let Some(ii) = covering_inner(&chain, &frames, &scan.pairs) {
-            out.push((chain, Some(ii)));
+            out.push(Scoped { chain, pair: None });
+        } else if let Some(pair) = covering_pair(&chain, &frames, &scan.pairs) {
+            out.push(Scoped {
+                chain,
+                pair: Some(pair),
+            });
         }
     }
     (frames, out)
+}
+
+/// سلسلة معتبَرة، ومعها زوج `(F_outer, F_inner)` **إن** غطّاها.
+///
+/// و`None` تعني «لا زوج أصلًا» — أي أن `R1`/`R2`/`R6` **غير مُقيَّمة** على
+/// هذه السلسلة، لا أنها سقطت عليها.
+struct Scoped {
+    chain: Chain,
+    pair: Option<(usize, usize)>,
 }
 
 impl ReentrancyClassic {
@@ -405,15 +418,18 @@ impl ReentrancyClassic {
         let (frames, scoped) = scoped_chains(t);
         scoped
             .iter()
-            .map(|(c, inner)| {
+            .map(|Scoped { chain, pair }| {
                 let facts = ChainFacts {
-                    addr: c.addr,
-                    slot: c.slot,
-                    read: c.read,
-                    call: c.call,
-                    write: c.write,
+                    addr: chain.addr,
+                    slot: chain.slot,
+                    read: chain.read,
+                    call: chain.call,
+                    write: chain.write,
                 };
-                (facts, inner.map(|ii| evaluate_r6(t, c, &frames[ii])))
+                (
+                    facts,
+                    pair.map(|(_, ii)| evaluate_r6(t, chain, &frames[ii])),
+                )
             })
             .collect()
     }
@@ -440,18 +456,99 @@ impl ReentrancyClassic {
 ///
 /// وهذا **تقييد نطاق لا حكم**: لا يُسقط سلسلة إلى نفي، ولا يرفع أخرى إلى
 /// إشارة. يحصر البحث حيث يعني `R1`+`R2` شيئًا.
-fn covering_inner(
+fn covering_pair(
     chain: &Chain,
     frames: &[IndexedFrame],
     pairs: &[(usize, usize)],
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     pairs.iter().find_map(|(oi, ii)| {
         let (outer, inner) = (&frames[*oi], &frames[*ii]);
         (chain.addr == outer.identity.address
             && chain.read >= outer.enter_at
             && chain.call <= inner.enter_at)
-            .then_some(*ii)
+            .then_some((*oi, *ii))
     })
+}
+
+/// `E1`..`E5` من السلسلة وزوجها وقراءتها القديمة.
+///
+/// # لا حقل اختياريًا في المُدخل
+///
+/// كل ما تحتاجه هذه الدالة **مقروء من الأثر**: مواضع الأحداث الثلاثة من
+/// [`Chain`]، والسلالة من [`IndexedFrame`]، والقراءة القديمة من `R6`. فلا
+/// موضع لتخمين ولا لقيمة افتراضية.
+fn build_finding(
+    t: &AccessTimeline,
+    chain: &Chain,
+    outer: &IndexedFrame,
+    inner: &IndexedFrame,
+    stale_at: usize,
+    stale_value: B256,
+) -> Finding {
+    let call_event = &t.events[chain.call];
+    let AccessKind::CallEnter {
+        from, to, value, ..
+    } = &call_event.kind
+    else {
+        unreachable!("الفهرس من `collect_chains`");
+    };
+    let AccessKind::SLoad {
+        value: read_value, ..
+    } = &t.events[chain.read].kind
+    else {
+        unreachable!("الفهرس من `collect_chains`");
+    };
+    let AccessKind::SStore { old, new, .. } = &t.events[chain.write].kind else {
+        unreachable!("الفهرس من `collect_chains`");
+    };
+
+    // السلالة من `F_outer` إلى `F_inner` — لا من الجذر.
+    let lineage = {
+        let start = inner
+            .ancestors
+            .iter()
+            .position(|f| *f == outer.id)
+            .expect("`F_inner` في سلالة `F_outer` بحكم `R2`");
+        let mut path: Vec<TimelineFrameId> = inner.ancestors[start..].to_vec();
+        path.push(inner.id);
+        path
+    };
+
+    Finding {
+        detector: "reentrancy.classic",
+        e1: ExternalCall {
+            frame: call_event.frame,
+            seq: call_event.seq,
+            from: *from,
+            to: *to,
+            value: *value,
+        },
+        e2: StateReadBeforeCall {
+            addr: chain.addr,
+            slot: chain.slot,
+            value: *read_value,
+            seq: t.events[chain.read].seq,
+        },
+        e3: StateWriteAfterCall {
+            addr: chain.addr,
+            slot: chain.slot,
+            old: *old,
+            new: *new,
+            seq: t.events[chain.write].seq,
+        },
+        e4: Reentry {
+            outer: outer.id,
+            inner: inner.id,
+            lineage,
+        },
+        e5: StaleRead {
+            frame: inner.id,
+            addr: chain.addr,
+            slot: chain.slot,
+            stale_value,
+            seq: t.events[stale_at].seq,
+        },
+    }
 }
 
 // ═══════════════════════════════════════════════════════ `R6`

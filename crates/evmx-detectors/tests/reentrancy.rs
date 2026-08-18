@@ -22,8 +22,7 @@ use evmx_detectors::reentrancy::ReentrancyClassic;
 use evmx_detectors::reentrancy::StaleReadOutcome;
 use evmx_detectors::reentrancy::{index_frames, scan_reentry};
 use evmx_detectors::{
-    Detector, InconclusiveReason, MissingEvidence, MissingStaleRead, NoFindingReason, Outcome,
-    UnknownStaleRead,
+    Detector, InconclusiveReason, MissingStaleRead, NoFindingReason, Outcome, UnknownStaleRead,
 };
 use evmx_trace::timeline::{
     AccessKind, AccessTimeline, CallKind, ExitOutcome, timeline_from_struct_logs,
@@ -107,26 +106,6 @@ fn evidence_without_the_structure_yields_a_supported_negative() {
             } => {}
             other => panic!("{name}: متوقَّع نفيًا مسنودًا، وُجد {other:?}"),
         }
-    }
-}
-
-/// **ولا إشارة على أي دليل عندنا** — وهذا وصف حالة الدليل لا نقص الشفرة.
-///
-/// `PATTERN_CANDIDATE` يحتاج `E1..E5` كاملة، و`E4`/`E5` يحتاجان `F_inner`،
-/// و`F_inner` معلَّق على `R2` المحجوب. الاختبار يثبّت الحدّ حتى لا يُقرأ
-/// الأخضر إثباتًا لقدرة كشف.
-#[test]
-fn no_pattern_candidate_is_producible_on_current_evidence() {
-    for name in [
-        "0001-simple-transfer",
-        "0002-nested-defi",
-        "0003-large-trace",
-        "0004-nested-revert",
-    ] {
-        assert!(
-            !matches!(run(name), Outcome::PatternCandidate(_)),
-            "{name}: إشارة على أدلة لا تسمح بها"
-        );
     }
 }
 
@@ -1119,22 +1098,65 @@ fn run_raw(raw: &str) -> Outcome {
     ReentrancyClassic.run(&timeline_from_struct_logs(raw, root(), STEP_LIMIT).unwrap())
 }
 
-/// **`R6` يتحقق — ولا تخرج إشارة.**
+/// **الشروط الستة ⇒ إشارة بأدلتها الخمس.**
 ///
-/// الشروط الستة كلها مستوفاة على هذا الدليل المُصنَّع. ومع ذلك لا
-/// `PATTERN_CANDIDATE`: `E1` في `03 §6` يطلب `value`، و`CallEnter` لا يحمله،
-/// و[`Finding`] ناقصٌ **غير صالح بنيويًا**.
+/// أول `PATTERN_CANDIDATE` يُنتَج في هذا المشروع. ويُفحص هنا **كل حقل من
+/// `E1`..`E5`** لا وجودُ الإشارة وحده — فإشارةٌ بحقول خاطئة أسوأ من غيابها.
 ///
-/// فالمخرَج الصادق تصريحٌ بنقص الدليل — لا اختراعُ الحقل، ولا إشارةٌ ناقصة،
-/// ولا نفيٌ كاذب.
+/// # وحدّ الادعاء
+///
+/// الدليل **مُصنَّع**. فهذا يثبت أن المسار
+/// `E1→E5 → Finding → PATTERN_CANDIDATE` قابل للتنفيذ حين يتوفر الدليل،
+/// **ولا يثبت أن الأداة تكتشف ثغرة حقيقية**. ذاك `B-3`، ولم يُغلَق:
+/// `detector_known_positive` لا يزال صفرًا.
 #[test]
-fn r6_satisfied_still_yields_no_signal_because_e1_is_unbuildable() {
-    match run_raw(&synthetic_stale_read()) {
-        Outcome::Inconclusive {
-            reason: InconclusiveReason::EvidenceIncomplete { missing },
-        } => assert_eq!(missing, MissingEvidence::ExternalCallValue),
-        other => panic!("متوقَّع تصريحًا بنقص `E1`، وُجد {other:?}"),
-    }
+fn the_six_conditions_yield_a_candidate_with_all_five_evidence_items() {
+    let Outcome::PatternCandidate(f) = run_raw(&synthetic_stale_read()) else {
+        panic!("متوقَّع إشارة، وُجد {:?}", run_raw(&synthetic_stale_read()))
+    };
+
+    assert_eq!(f.detector, "reentrancy.classic");
+
+    let target: Address = "0x3333333333333333333333333333333333333333"
+        .parse()
+        .unwrap();
+    let callee: Address = "0x4444444444444444444444444444444444444444"
+        .parse()
+        .unwrap();
+
+    // `E1` — النداء الخارجي، ومعامل قيمته مقروء لا مفترض.
+    assert_eq!(f.e1.from, target);
+    assert_eq!(f.e1.to, callee);
+    assert_eq!(
+        f.e1.value,
+        Some(evmx_core::U256::ZERO),
+        "`CALL` بمعامل صفري"
+    );
+
+    // `E2` و`E3` على هدفٍ واحد.
+    assert_eq!((f.e2.addr, f.e3.addr), (target, target));
+    assert_eq!(f.e2.slot, f.e3.slot);
+    assert_eq!(f.e3.old, Some(f.e2.value), "الكتابة مبنية على ما قُرئ");
+    assert_ne!(f.e3.new, f.e2.value, "والحالة تغيّرت");
+
+    // والترتيب `R4 → R3 → R5` محفوظ في الأدلة نفسها.
+    assert!(f.e2.seq < f.e1.seq, "القراءة قبل النداء");
+    assert!(f.e1.seq < f.e3.seq, "والنداء قبل الكتابة");
+
+    // `E4` — السلالة من `F_outer` إلى `F_inner`، طرفاها هما هما.
+    assert_eq!(f.e4.lineage.first(), Some(&f.e4.outer));
+    assert_eq!(f.e4.lineage.last(), Some(&f.e4.inner));
+    assert!(f.e4.lineage.len() >= 2, "بينهما إطارٌ على الأقل");
+    assert_ne!(f.e4.outer, f.e4.inner);
+
+    // `E5` — القراءة القديمة **داخل** `F_inner`، على هدف السلسلة نفسه.
+    assert_eq!(f.e5.frame, f.e4.inner);
+    assert_eq!((f.e5.addr, f.e5.slot), (f.e2.addr, f.e2.slot));
+    assert_eq!(f.e5.stale_value, f.e2.value, "رأى ما قُرئ قبل النداء");
+    assert!(
+        f.e1.seq < f.e5.seq && f.e5.seq < f.e3.seq,
+        "بين النداء والكتابة"
+    );
 }
 
 /// **والفرع مبلوغ فعلًا**: `R6` يعطي `Found` على هذا الدليل.
@@ -1164,5 +1186,90 @@ fn an_open_inner_span_is_undetermined_not_a_negative() {
             reason: InconclusiveReason::StaleReadUndetermined { detail, .. },
         } => assert_eq!(detail, UnknownStaleRead::InnerSpanOpen),
         other => panic!("متوقَّع تعذُّرًا، وُجد {other:?}"),
+    }
+}
+
+/// نداء تفويض بـ`argsLength = 0`: هويته `NoCalldata`، ومعامل قيمته **غائب**.
+///
+/// المكدس من الأسفل: `argsLength, argsOffset, to, gas` — ولا `value` بينها.
+fn delegate_step(pc: usize, depth: u32, callee: &str) -> String {
+    step(
+        pc,
+        "DELEGATECALL",
+        depth,
+        &["0x0", "0x0", callee, "0xffff"],
+        "",
+    )
+}
+
+/// إعادة دخول مكتملة، و**نداؤها الخارجي تفويضٌ** — فلا معامل قيمة له.
+///
+/// ولا يمكن بلوغ هذه الحال بـ`CALL`: معاملها حاضر دائمًا. فبلا هذا الدليل
+/// تكون طفرة «`None` ← `Some(0)`» غير قابلة للاصطياد.
+fn synthetic_stale_read_via_delegate() -> String {
+    wrap(vec![
+        call_step(0, 1, X),
+        sload_step(1, 2),
+        delegate_step(2, 2, Y),
+        call_step(3, 3, X),
+        sload_step(4, 4),
+        step(5, "STOP", 4, &[], ""),
+        step(6, "SSTORE", 2, &["0x2", ZERO], ""),
+        step(7, "STOP", 2, &[], ""),
+    ])
+}
+
+/// **`E1.value` = `None` حين يكون النداء تفويضًا — ولا يُقلَب إلى صفر.**
+///
+/// و«صفر» هنا ادعاءٌ عن العالم: أن النداء حمل صفرًا. والحقيقة أن العملية
+/// **لا معامل قيمة لها** أصلًا. والخلط بينهما هو عين ما رفضه `a106e19` في
+/// طبقة الأثر — ويجب ألّا يعود في طبقة الدليل.
+#[test]
+fn a_delegate_call_carries_no_value_operand_into_the_evidence() {
+    let Outcome::PatternCandidate(f) = run_raw(&synthetic_stale_read_via_delegate()) else {
+        panic!("متوقَّع إشارة")
+    };
+
+    assert_eq!(f.e1.value, None, "تفويضٌ بلا معامل قيمة — لا صفر");
+    assert_ne!(
+        f.e1.value,
+        Some(evmx_core::U256::ZERO),
+        "«لم يُمرَّر شيء» ≠ «مُرِّر صفر»"
+    );
+
+    // والضبط: الشكل نفسه بـ`CALL` يعطي `Some(0)` — فالفرق من العملية لا الشفرة.
+    let Outcome::PatternCandidate(via_call) = run_raw(&synthetic_stale_read()) else {
+        panic!("متوقَّع إشارة")
+    };
+    assert_eq!(via_call.e1.value, Some(evmx_core::U256::ZERO));
+}
+
+/// **ولا إشارة على أي دليل حقيقي عندنا** — بعد أن صارت الإشارة ممكنة.
+///
+/// قبل `B-4` كان هذا الحدّ يسري بحكم البناء: لا `Finding` يُبنى أصلًا. والآن
+/// يُبنى، فصار الحدّ **دعوى قابلة للسقوط** — ولذلك يُختبَر على الأدلة السبعة
+/// كلها، بما فيها طبقة الذاكرة التي وُجد فيها زوج `Same` حقيقي.
+///
+/// وسقوطه يعني أحد أمرين: إمّا وجدنا إيجابًا حقيقيًا (وذاك `B-3`، ويُراجَع
+/// قبل أن يُصدَّق)، وإمّا كسرنا شرطًا. ولا يُعدَّل هذا الاختبار قبل الفصل.
+#[test]
+fn no_real_evidence_produces_a_candidate() {
+    for name in [
+        "0001-simple-transfer",
+        "0002-nested-defi",
+        "0003-large-trace",
+        "0004-nested-revert",
+    ] {
+        assert!(
+            !matches!(run(name), Outcome::PatternCandidate(_)),
+            "{name}: إشارة على دليل حقيقي — راجع قبل التصديق"
+        );
+    }
+    for name in [SAME_PAIR, SAME_PAIR_WITH_CHAINS, SURVIVING_CHAIN] {
+        let outcome = ReentrancyClassic.run(&timeline_from_memory_layer(name));
+        assert!(
+            !matches!(outcome, Outcome::PatternCandidate(_)),
+            "{name}: إشارة على دليل حقيقي — راجع قبل التصديق"
+        );
     }
 }

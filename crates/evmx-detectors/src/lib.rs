@@ -23,14 +23,16 @@
 //! فحيث لا زوج، تبقى النتيجة القصوى [`Outcome::Inconclusive`] بسبب
 //! `SelectorUnavailable` كما كانت.
 //!
-//! ## و[`Outcome::PatternCandidate`] لا يزال غير قابل للإنتاج
+//! ## و[`Outcome::PatternCandidate`] صار قابلًا للإنتاج
 //!
-//! **والسبب تغيّر.** لم يعد `R6`؛ صار `E1`: [`ExternalCall`] يطلب `value`،
-//! و`AccessKind::CallEnter` لا يحمله. فحتى إذا تحققت الشروط الستة، لا يُبنى
-//! [`Finding`] — ويُصرَّح بذلك في [`InconclusiveReason::EvidenceIncomplete`]
-//! بدل أن يُخترع الحقل أو تُصدَر إشارة بدليل ناقص.
+//! باكتمال `E1`..`E5` يُبنى [`Finding`] متى تحققت الشروط الستة. والمسار
+//! مُثبَت على دليل **مُصنَّع**.
 //!
-//! هذا وصف حالة الدليل والنموذج، لا نقص في منطق الكشف.
+//! **ولا يعني ذلك أن الأداة كشفت ثغرة.** يعني أن المسار
+//! `E1→E5 → Finding → PATTERN_CANDIDATE` قابل للتنفيذ حين يتوفر الدليل.
+//! و`detector_known_positive` **لا يزال صفرًا**: لا معاملة حقيقية واحدة في
+//! أدلتنا تستوفي الشروط الستة. والفرق بين الأمرين هو الفرق بين «المسار يعمل»
+//! و«الأداة تكتشف».
 
 #![forbid(unsafe_code)]
 
@@ -112,14 +114,6 @@ pub enum InconclusiveReason {
         inner: TimelineFrameId,
         detail: UnknownStaleRead,
     },
-    /// **الشروط الستة تحققت، والـ`Finding` غير قابل للبناء.**
-    ///
-    /// وهذا ليس تحفّظًا: `03 §6` يجعل `Finding` ناقص `E1..E5` **غير صالح
-    /// بنيويًا**، و[`Finding`] ينفّذ ذلك على مستوى الأنواع. فلا سبيل لإصدار
-    /// إشارة بدليل ناقص — ولا يجوز اختراع الناقص.
-    ///
-    /// فالمخرَج الصادق أن يُقال: النمط استوفى شروطه، ودليلُ الإصدار ناقص.
-    EvidenceIncomplete { missing: MissingEvidence },
 }
 
 /// لماذا تعذّر حسم `R6`.
@@ -136,19 +130,6 @@ pub enum UnknownStaleRead {
     PriorValueUnknown,
 }
 
-/// حقلُ دليلٍ **يطلبه `03 §6` ولا يحمله النموذج المنفَّذ**.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MissingEvidence {
-    /// `E1.value` — و[`AccessKind::CallEnter`] لا يحمل `value`.
-    ///
-    /// وليست الإضافة ميكانيكية: `CALL`/`CALLCODE` تحملان القيمة في المكدس،
-    /// و`DELEGATECALL` يرث قيمة المُستدعِي، و`STATICCALL` صفرٌ دائمًا. فأربع
-    /// دلالات لحقل واحد — قرارٌ يُتخذ وحده، لا ضمن `R6`.
-    ///
-    /// [`AccessKind::CallEnter`]: evmx_trace::timeline::AccessKind::CallEnter
-    ExternalCallValue,
-}
-
 // ─────────────────────────────────────────────── E1..E5
 
 /// `E1` — النداء الخارجي.
@@ -158,7 +139,18 @@ pub struct ExternalCall {
     pub seq: u32,
     pub from: Address,
     pub to: Address,
-    pub value: U256,
+    /// معامل القيمة — `None` حين **لا تحمله العملية** (`DELEGATECALL`
+    /// و`STATICCALL`).
+    ///
+    /// # ولماذا `None` هنا دليلٌ تامّ لا ناقص
+    ///
+    /// `03 §6` يجعل `Finding` ناقص أي عنصر **غير صالح بنيويًا**. و`None`
+    /// ليست نقصًا: هي الجواب الكامل عن سؤال «كم حمل هذا النداء؟» حين تكون
+    /// العملية بلا معامل قيمة أصلًا.
+    ///
+    /// والنقص الحقيقي — تعذُّر القراءة — **لا يبلغ هذا النوع**: يوقف بناء
+    /// الـtimeline بخطأ.
+    pub value: Option<U256>,
 }
 
 /// `E2` — القراءة قبل النداء.
