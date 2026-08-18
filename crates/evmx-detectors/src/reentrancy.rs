@@ -94,17 +94,18 @@ fn evaluate(timeline: &AccessTimeline, rule: PairingRule, detector: &'static str
     // سلاسل صمدت **ولا زوج لها** — `R1`/`R2`/`R6` غير مُقيَّمة عليها.
     let mut unevaluated = 0usize;
 
-    for Scoped { chain, pair } in &scoped {
+    for Scoped { chain, pairs } in &scoped {
         if let Some(reason) = negate(timeline, chain) {
             negated.push(reason);
             continue;
         }
-        let Some((oi, ii)) = pair else {
+        let Some(covering) = pairs else {
             unevaluated += 1;
             continue;
         };
-        let (outer_frame, inner_frame) = (&frames[*oi], &frames[*ii]);
-        match evaluate_r6(timeline, chain, inner_frame) {
+        let ((oi, ii), r6) = best_stale_read(timeline, chain, &frames, covering);
+        let (outer_frame, inner_frame) = (&frames[oi], &frames[ii]);
+        match r6 {
             // الشروط الستة كلها. و`E1`..`E5` كلها مقروءة من الأثر.
             StaleReadOutcome::Found { at, value } => {
                 finding.get_or_insert_with(|| {
@@ -501,12 +502,15 @@ fn scoped_chains(
         // `R1`+`R2` يعيّنان الإطارين، ووجودهما **يقيّد نطاق البحث** لا يحسم
         // المخرَج. وغيابهما يترك المسار القائم كما هو.
         if scan.pairs.is_empty() {
-            out.push(Scoped { chain, pair: None });
-        } else if let Some(pair) = covering_pair(&chain, &frames, &scan.pairs) {
-            out.push(Scoped {
-                chain,
-                pair: Some(pair),
-            });
+            out.push(Scoped { chain, pairs: None });
+        } else {
+            let covering = covering_pairs(&chain, &frames, &scan.pairs);
+            if !covering.is_empty() {
+                out.push(Scoped {
+                    chain,
+                    pairs: Some(covering),
+                });
+            }
         }
     }
     (frames, scan, out)
@@ -518,7 +522,9 @@ fn scoped_chains(
 /// هذه السلسلة، لا أنها سقطت عليها.
 struct Scoped {
     chain: Chain,
-    pair: Option<(usize, usize)>,
+    /// `None` = لا زوج في الأثر أصلًا ⇒ `R1`/`R2`/`R6` غير مُقيَّمة.
+    /// و`Some` لا تكون فارغة أبدًا: السلسلة غير المغطّاة تُسقَط.
+    pairs: Option<Vec<(usize, usize)>>,
 }
 
 impl ReentrancyClassic {
@@ -551,7 +557,7 @@ impl ReentrancyClassic {
         let (frames, _, scoped) = scoped_chains(t, PairingRule::SameIdentity);
         scoped
             .iter()
-            .map(|Scoped { chain, pair }| {
+            .map(|Scoped { chain, pairs }| {
                 let facts = ChainFacts {
                     addr: chain.addr,
                     slot: chain.slot,
@@ -561,7 +567,9 @@ impl ReentrancyClassic {
                 };
                 (
                     facts,
-                    pair.map(|(_, ii)| evaluate_r6(t, chain, &frames[ii])),
+                    pairs
+                        .as_ref()
+                        .map(|c| best_stale_read(t, chain, &frames, c).1),
                 )
             })
             .collect()
@@ -589,18 +597,59 @@ impl ReentrancyClassic {
 ///
 /// وهذا **تقييد نطاق لا حكم**: لا يُسقط سلسلة إلى نفي، ولا يرفع أخرى إلى
 /// إشارة. يحصر البحث حيث يعني `R1`+`R2` شيئًا.
-fn covering_pair(
+fn covering_pairs(
     chain: &Chain,
     frames: &[IndexedFrame],
     pairs: &[(usize, usize)],
-) -> Option<(usize, usize)> {
-    pairs.iter().find_map(|(oi, ii)| {
-        let (outer, inner) = (&frames[*oi], &frames[*ii]);
-        (chain.addr == outer.identity.address
-            && chain.read >= outer.enter_at
-            && chain.call <= inner.enter_at)
-            .then_some((*oi, *ii))
-    })
+) -> Vec<(usize, usize)> {
+    pairs
+        .iter()
+        .filter(|(oi, ii)| {
+            let (outer, inner) = (&frames[*oi], &frames[*ii]);
+            chain.addr == outer.identity.address
+                && chain.read >= outer.enter_at
+                && chain.call <= inner.enter_at
+        })
+        .copied()
+        .collect()
+}
+
+/// حصيلة `R6` على **كل** زوج مغطٍّ — ثم طيُّها بأولوية ثلاثية.
+///
+/// # لماذا كلُّها لا أوّلها — `B5-D2`
+///
+/// `03 §6` في `R2`: «إطار **لاحق** `F_inner` في سلالة `F_outer`». والصيغة
+/// **وجودية**: يكفي أن يوجد إطارٌ كذلك. وكان الاختيار يقع على **أول** زوج
+/// مغطٍّ، فيُحسم `R6` على إطارٍ قد لا يكون المقصود.
+///
+/// والقياس على `Lendf.Me`: عشرُ سلاسل لها زوجٌ مغطٍّ يقرأ الهدف، **وفي صفرٍ
+/// منها كان الأولُ هو ذاك** (`docs/22 §4`). فليس تقريبًا بل تضييقٌ لا يسنده
+/// النصّ.
+///
+/// # والطيّ ثلاثي لا ثنائي
+///
+/// `Found` يعلو، ثم `Undetermined`، ثم `Absent`. فزوجٌ لم يُحسم **يمنع**
+/// ادعاء الغياب: نفيٌ مع بقاء احتمالٍ غير مفحوص نفيٌ بلا سند.
+fn best_stale_read(
+    t: &AccessTimeline,
+    chain: &Chain,
+    frames: &[IndexedFrame],
+    covering: &[(usize, usize)],
+) -> ((usize, usize), StaleReadOutcome) {
+    let mut fallback: Option<((usize, usize), StaleReadOutcome)> = None;
+    for pair in covering {
+        let outcome = evaluate_r6(t, chain, &frames[pair.1]);
+        match outcome {
+            StaleReadOutcome::Found { .. } => return (*pair, outcome),
+            StaleReadOutcome::Undetermined(_) => fallback = Some((*pair, outcome)),
+            StaleReadOutcome::Absent(..) => {
+                if fallback.is_none() {
+                    fallback = Some((*pair, outcome));
+                }
+            }
+        }
+    }
+    fallback.expect("لا تُستدعى على قائمة فارغة")
 }
 
 /// `E1`..`E5` من السلسلة وزوجها وقراءتها القديمة.

@@ -1484,3 +1484,59 @@ fn the_selector_reason_is_reachable_when_the_selector_is_truly_missing() {
         other => panic!("متوقَّع `SelectorUnavailable`، وُجد {other:?}"),
     }
 }
+
+/// سلسلةٌ يغطّيها **زوجان**: أوّلهما مُغلَق ولا يقرأ الهدف، والثاني مفتوح
+/// المدى.
+///
+/// ```text
+/// CALL →X   d1        F_outer
+/// SLOAD     d2        R4
+/// CALL →Y   d2        R3
+/// STOP      d3
+/// CALL →X   d2   ┐
+/// STOP      d3   ┘    inner₁ — مُغلَق، ولا يقرأ الهدف   ⇒ Absent
+/// SSTORE    d2        R5
+/// CALL →X   d2   ┐
+/// PUSH1     d3   ┘    inner₂ — الأثر ينتهي عليه        ⇒ Undetermined
+/// ```
+fn synthetic_absent_then_undetermined() -> String {
+    wrap(vec![
+        call_step(0, 1, X),
+        sload_step(1, 2),
+        call_step(2, 2, Y),
+        step(3, "STOP", 3, &[], ""),
+        call_step(4, 2, X),
+        step(5, "STOP", 3, &[], ""),
+        step(6, "SSTORE", 2, &["0x2", ZERO], ""),
+        call_step(7, 2, X),
+        step(8, "PUSH1", 3, &[], ""),
+    ])
+}
+
+/// **والتعذُّر يعلو على الغياب بين الأزواج المغطِّية.**
+///
+/// `R2` وجودية، فتُفحص الأزواج كلها. ولو رُدَّ أولُ حكمٍ حاسم لَخرج نفيٌ
+/// مسنود بينما زوجٌ آخر **لم يُفحص مداه أصلًا**.
+///
+/// ونفيٌ مع بقاء احتمالٍ غير مفحوص نفيٌ بلا سند — وهو `INV-2` بعينه.
+#[test]
+fn an_undetermined_pair_outranks_an_absent_one() {
+    let t = timeline_from_struct_logs(&synthetic_absent_then_undetermined(), root(), STEP_LIMIT)
+        .unwrap();
+
+    let frames = index_frames(&t);
+    let scan = scan_reentry(&frames);
+    assert_eq!(scan.pairs.len(), 2, "زوجان يغطّيان السلسلة");
+    assert!(frames[scan.pairs[0].1].exit_at.is_some(), "الأول مُغلَق المدى");
+    assert_eq!(
+        frames[scan.pairs[1].1].exit_at, None,
+        "والثاني مفتوح — الأثر ينتهي عليه"
+    );
+
+    match ReentrancyClassic.run(&t) {
+        Outcome::Inconclusive {
+            reason: InconclusiveReason::StaleReadUndetermined { detail, .. },
+        } => assert_eq!(detail, UnknownStaleRead::InnerSpanOpen),
+        other => panic!("متوقَّع تعذُّرًا لا نفيًا، وُجد {other:?}"),
+    }
+}

@@ -66,6 +66,7 @@ scan_pairs  ──►  scoped_chains  ──►  evaluate  ──►  Outcome
 | `9202` NFT Trader | — | **إشارة** |
 | `9204` Curve | — | **إشارة** |
 | `9205` ChainPaint | **إشارة** | **إشارة** |
+| `9206` Lendf.Me | — | **إشارة** |
 | `9207` DFX Finance | — | **إشارة** |
 | `9208` Revest | **إشارة** | — |
 | `9211` n00dleSwap | **إشارة** | **إشارة** |
@@ -79,8 +80,9 @@ scan_pairs  ──►  scoped_chains  ──►  evaluate  ──►  Outcome
 
 ### والتغطية المجتمعة
 
-`8` من `12` حادثة حُكم عليها. وأربعٌ لا يرصدها أيٌّ منهما:
-`Jaypeggers` · `Lendf.Me` · `Rugged Art` · `Peapods`.
+**`9` من `12`** حادثة حُكم عليها — بعد إصلاح `B5-D2` (`docs/22 §6`) الذي
+أضاف `Lendf.Me`. وثلاثٌ لا يرصدها أيٌّ منهما: `Jaypeggers` · `Rugged Art` ·
+`Peapods`، ولكلٍّ سببٌ مقيس.
 
 ---
 

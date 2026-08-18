@@ -247,25 +247,86 @@ fn the_two_detectors_cover_different_incidents() {
     }
 }
 
-/// **وحدٌّ باقٍ: `Lendf.Me` فيه زوج تقاطع، و`R6` يسقط عليه.**
+/// **`B5-D2` — `Lendf.Me` يُرصَد حين تُفحَص كلُّ الأزواج المغطِّية.**
 ///
-/// ثمانيةُ أزواج تقاطع، ومع ذلك لا إشارة: `F_inner` **لم يقرأ هدف السلسلة**
-/// (`NoReadOfTarget`).
+/// كان `covering_pair` يعيد **أول** زوج مغطٍّ، فيُحسم `R6` على إطارٍ من
+/// حدثين لا يقرأ الهدف — بينما زوجٌ لاحق يقرؤه.
 ///
-/// وهذا ليس عيبًا في الوصل بل حدٌّ في `R6` كما هو معرَّف: يشترط القراءة
-/// القديمة على **نفس** `(العنوان, الـslot)` الذي تكتبه `R5`. وإعادة الدخول
-/// المتقاطعة قد تقرأ حقلًا **مرتبطًا** لا نفسه.
+/// والمقيس قبل الإصلاح: عشرُ سلاسل لها زوجٌ مغطٍّ يقرأ الهدف، **وفي صفرٍ
+/// منها كان الأولُ هو ذاك** (`docs/22 §4`).
 ///
-/// ويُسجَّل كما هو مقيس — ولا يُعالَج بتخفيف `R6`.
+/// و`03 §6` في `R2` صيغتُه **وجودية**، فحصرُ الفحص في الأول تضييقٌ لا يسنده
+/// النصّ.
 #[test]
-fn lendf_me_has_cross_pairs_yet_r6_still_fails() {
+fn lendf_me_is_detected_once_every_covering_pair_is_examined() {
     let t = timeline_of("9206-lendf-me");
-    assert_eq!(scan_cross_function(&index_frames(&t)).pairs.len(), 8);
+    let frames = index_frames(&t);
+    let scan = scan_cross_function(&frames);
+    assert_eq!(scan.pairs.len(), 8);
+
+    let Outcome::PatternCandidate(f) = ReentrancyCrossFunction.run(&t) else {
+        panic!("متوقَّع إشارة، وُجد {:?}", ReentrancyCrossFunction.run(&t))
+    };
+
+    // الزوج المختار ليس أوّلَ زوجٍ يشترك معه في `F_outer`.
+    let chosen = scan
+        .pairs
+        .iter()
+        .position(|(_, ii)| frames[*ii].id == f.e4.inner)
+        .expect("الإطار المختار من الأزواج");
+    let same_outer_before = scan.pairs[..chosen]
+        .iter()
+        .filter(|(oi, _)| frames[*oi].id == f.e4.outer)
+        .count();
     assert!(
-        !matches!(
-            ReentrancyCrossFunction.run(&t),
-            Outcome::PatternCandidate(_)
-        ),
-        "زوجُ التقاطع وحده لا يكفي — `R6` شرطٌ قائم"
+        same_outer_before > 0,
+        "زوجٌ أسبق يشارك `F_outer` نفسه كان سيُختار بالقاعدة القديمة"
     );
+
+    // والأدلة متسقة.
+    assert_eq!(f.e5.frame, f.e4.inner);
+    assert_eq!(f.e5.stale_value, f.e2.value);
+    assert_eq!(f.e3.old, Some(f.e2.value));
+}
+
+/// **وأحكام `classic` لم تتغيّر بالإصلاح** — وهذا كان شرطه.
+///
+/// قِيس قبل التنفيذ: صفرُ دليل من تسعة عشر يتغيّر فيه العدد تحت `classic`
+/// (`docs/22 §4`). ويُثبَّت هنا على الـcorpus كاملًا.
+#[test]
+fn the_pair_selection_fix_leaves_classic_untouched() {
+    let candidates = [
+        "9201-visor-finance",
+        "9205-chainpaint",
+        "9208-revest",
+        "9211-n00dleswap",
+        "9212-hypebears",
+    ];
+    let no_pair = [
+        "9202-nft-trader",
+        "9203-jaypeggers",
+        "9204-curve",
+        "9206-lendf-me",
+        "9207-dfx-finance",
+        "9209-rugged-art",
+        "9210-peapods",
+    ];
+    for name in candidates {
+        assert!(
+            matches!(
+                ReentrancyClassic.run(&timeline_of(name)),
+                Outcome::PatternCandidate(_)
+            ),
+            "{name}: `classic` كما كان"
+        );
+    }
+    for name in no_pair {
+        assert!(
+            matches!(
+                ReentrancyClassic.run(&timeline_of(name)),
+                Outcome::Inconclusive { .. }
+            ),
+            "{name}: `classic` كما كان"
+        );
+    }
 }
