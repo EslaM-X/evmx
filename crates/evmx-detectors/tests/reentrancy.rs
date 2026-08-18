@@ -21,7 +21,9 @@ use evmx_core::Address;
 use evmx_detectors::reentrancy::ReentrancyClassic;
 use evmx_detectors::reentrancy::{index_frames, scan_reentry};
 use evmx_detectors::{Detector, InconclusiveReason, NoFindingReason, Outcome};
-use evmx_trace::timeline::{AccessKind, AccessTimeline, CallKind, timeline_from_struct_logs};
+use evmx_trace::timeline::{
+    AccessKind, AccessTimeline, CallKind, ExitOutcome, timeline_from_struct_logs,
+};
 use std::io::Read;
 use std::path::PathBuf;
 
@@ -673,5 +675,255 @@ fn reads_on_the_same_address_but_other_slots_precede_the_call() {
     assert_eq!(
         other_slot_before_call, READS_SAME_ADDR_OTHER_SLOT_BEFORE_CALL,
         "قراءات تسبق النداء على العنوان نفسه بـslot آخر — يرفضها `R4`"
+    );
+}
+
+// ═════════════════════════ `R5` — الكتابة بعد عودة النداء
+
+/// خروج الإطار الذي دخله `R3` — **قبل الكتابة بكثير**.
+const CALL_FRAME_EXIT: usize = 12;
+
+/// وبين النداء والكتابة تنفيذٌ كامل: 190 حدثًا من 211.
+const EVENTS_BETWEEN_CALL_AND_WRITE: usize = 190;
+const FRAMES_ENTERED_BETWEEN: usize = 23;
+const FRAMES_EXITED_BETWEEN: usize = 24;
+
+/// و36 كتابةً تقع بينهما — كلها يرفضها `R5` لاختلاف `(العنوان, الـslot)`.
+const WRITES_DECLINED_BETWEEN: usize = 36;
+
+/// **الكتابة الوحيدة على هدف السلسلة في التتبّع كله.**
+///
+/// ولذلك فطفرة `position` ← `rposition` **لا تغيّر وقائع هذه السلسلة**: أول
+/// كتابة على الهدف وآخرها واحدة.
+///
+/// ومع ذلك **تُسقط أحد عشر اختبارًا** — لا عبر هذه السلسلة بل باختلاق سلسلة
+/// ثانية من قراءةٍ أخرى. والتفصيل في
+/// [`the_first_write_rule_rejects_the_guard_slot`].
+const TARGET_SLOT_WRITES: [usize; 1] = [196];
+
+/// وأول **قراءة** على الهدف بعد قراءة السلسلة — لو قَبِل `R5` قراءةً لاختارها.
+const FIRST_TARGET_READ_AFTER: usize = 124;
+
+/// **`R5` كتابةٌ مغيِّرة للحالة، بعد أن عاد النداء الخارجي.**
+///
+/// و«بعد» هنا ليست «بعد بدء النداء» بل **بعد اكتماله**: الإطار الذي دخله
+/// `R3` عند `#6` خرج عند `#12`، والكتابة عند `#196`. فبينهما تنفيذٌ كامل لا
+/// خطوة.
+///
+/// وأنه عاد `Returned` لا `Reverted` هو سبب عدم سقوط نفي
+/// `ExternalCallReverted` — فالنفي غائب لأن الدليل لا يحمله، لا لأن الفحص
+/// معطَّل.
+#[test]
+fn r5_is_a_state_changing_write_after_the_external_call_returned() {
+    let (t, c) = surviving_chain();
+
+    assert!(c.call < c.write, "`R5` **بعد** `R3` — هذا تعريفها");
+
+    let AccessKind::SStore {
+        addr,
+        slot,
+        old,
+        new,
+    } = &t.events[c.write].kind
+    else {
+        panic!(
+            "الموضع {} ليست كتابة: {:?}",
+            c.write, t.events[c.write].kind
+        )
+    };
+    assert_eq!((*addr, *slot), (c.addr, c.slot), "على هدف السلسلة");
+    assert_ne!(
+        Some(*new),
+        *old,
+        "الكتابة **تغيّر** الحالة — وإلا فلا انتقال حالة أصلًا"
+    );
+
+    // والنداء عاد قبلها.
+    let frame = t.events[c.call].frame;
+    let exit = t
+        .events
+        .iter()
+        .enumerate()
+        .skip(c.call + 1)
+        .find(|(_, e)| e.frame == frame && matches!(e.kind, AccessKind::CallExit { .. }));
+
+    let Some((exit_at, exit_event)) = exit else {
+        panic!("إطار النداء بلا خروج مسجَّل — لا يمكن القول إن الكتابة بعده")
+    };
+    assert_eq!(exit_at, CALL_FRAME_EXIT);
+    assert!(
+        exit_at < c.write,
+        "الكتابة بعد **عودة** النداء لا بعد بدئه: خروج #{exit_at} < كتابة #{}",
+        c.write
+    );
+    assert!(
+        matches!(
+            exit_event.kind,
+            AccessKind::CallExit {
+                outcome: ExitOutcome::Returned
+            }
+        ),
+        "عاد ولم يرتدّ — ولهذا لا يسقط نفي ExternalCallReverted"
+    );
+}
+
+/// **والضبط: الفجوة حقيقية، والرفض حقيقي.**
+///
+/// لو كانت الكتابة تلي النداء مباشرةً لما أثبت الترتيب شيئًا. والمقيس أن
+/// بينهما **190 حدثًا من 211** — 23 دخول إطار و24 خروجًا و36 كتابةً
+/// **يرفضها** `R5` كلها لاختلاف الهدف.
+///
+/// ويُثبَّت كذلك أن لا كتابة على الهدف تسبق النداء: لو وقعت واحدة بين
+/// `#3` و`#6` لَاختارها [`collect_chains`] كتابةً للسلسلة، ولَما وُجد نداء
+/// **قبلها**، فسقطت السلسلة كلها. فغيابها شرطٌ حامل لا تفصيل.
+#[test]
+fn the_gap_between_r3_and_r5_is_a_whole_sub_execution() {
+    let (t, c) = surviving_chain();
+
+    assert_eq!(c.write - c.call, EVENTS_BETWEEN_CALL_AND_WRITE);
+
+    let (mut enters, mut exits, mut writes) = (0usize, 0usize, 0usize);
+    for e in &t.events[c.call + 1..c.write] {
+        match e.kind {
+            AccessKind::CallEnter { .. } => enters += 1,
+            AccessKind::CallExit { .. } => exits += 1,
+            AccessKind::SStore { .. } => writes += 1,
+            AccessKind::SLoad { .. } => {}
+        }
+    }
+    assert_eq!(enters, FRAMES_ENTERED_BETWEEN);
+    assert_eq!(exits, FRAMES_EXITED_BETWEEN);
+    assert_eq!(
+        writes, WRITES_DECLINED_BETWEEN,
+        "كتاباتٌ بينهما يرفضها `R5` — فاختياره انتقاء لا التقاط لأول ما يمرّ"
+    );
+
+    // الكتابة على الهدف وحيدة، ولا شيء منها قبل النداء.
+    let on_target: Vec<usize> = t
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(&e.kind, AccessKind::SStore { addr, slot, .. }
+                     if *addr == c.addr && *slot == c.slot)
+        })
+        .map(|(i, _)| i)
+        .collect();
+
+    assert_eq!(on_target, TARGET_SLOT_WRITES, "كتابة واحدة على الهدف");
+    assert_eq!(
+        on_target.iter().filter(|i| **i < c.call).count(),
+        0,
+        "ولا كتابة على الهدف تسبق النداء — وإلا لسقطت السلسلة"
+    );
+}
+
+/// **و`R5` كتابةٌ لا قراءة.**
+///
+/// على الهدف نفسه توجد قراءةٌ لاحقة عند `#124`. فلو قَبِل `R5` قراءةً
+/// لاختارها — وهي **قبل** `#196`. فاشتراط `SSTORE` اختيارٌ فعلي بين حدثين
+/// موجودين، لا وصفٌ لواقعٍ وحيد.
+#[test]
+fn r5_declines_a_later_read_of_the_same_target() {
+    let (t, c) = surviving_chain();
+
+    let first_read_after = t
+        .events
+        .iter()
+        .enumerate()
+        .skip(c.read + 1)
+        .find_map(|(i, e)| {
+            matches!(&e.kind, AccessKind::SLoad { addr, slot, .. }
+                     if *addr == c.addr && *slot == c.slot)
+            .then_some(i)
+        });
+
+    assert_eq!(first_read_after, Some(FIRST_TARGET_READ_AFTER));
+    assert!(
+        FIRST_TARGET_READ_AFTER < c.write,
+        "القراءة أسبق من الكتابة، فالاشتراط يفرّق بينهما فعلًا"
+    );
+}
+
+/// موضع الـslot الحارس: يُقرأ ثم يُكتب في مستهلّ التنفيذ، ويُكتب ثانيةً في
+/// ختامه.
+const GUARD_READ: usize = 1;
+const GUARD_FIRST_WRITE: usize = 2;
+const GUARD_LAST_WRITE: usize = 197;
+
+/// **«أول كتابة» شرطٌ حامل: بدونه يصير الحارسُ نفسُه سلسلةً.**
+///
+/// على العنوان نفسه slot آخر (`0x0c`) سلوكه في الدليل:
+///
+/// ```text
+/// #1   SLOAD  0x0c        ← قراءة
+/// #2   SSTORE 0x0c        ← كتابة، **قبل أي نداء**
+/// #6   CALL   من العنوان
+/// …
+/// #197 SSTORE 0x0c        ← كتابة ثانية، بعد كل شيء
+/// ```
+///
+/// وهذا **شكل** مُعامِل `lock`: يُرفع العلم عند الدخول ويُنزَل عند الخروج.
+///
+/// فبأخذ **أول** كتابة يجد [`collect_chains`] الكتابة عند `#2`، ولا نداء بين
+/// `#1` و`#2`، فتسقط السلسلة. وبأخذ **آخر** كتابة يجدها عند `#197`، والنداء
+/// `#6` بينهما، فتُقبَل — أي أن **آلية الحماية ذاتها** تُبلَّغ كنمط.
+///
+/// وهذا ما تقيسه طفرة `rposition`: السلاسل قبل التقييد `7 ← 16`، والناجية
+/// `1 ← 2`، والثانية على هذا الـslot بالضبط.
+#[test]
+fn the_first_write_rule_rejects_the_guard_slot() {
+    let (t, c) = surviving_chain();
+
+    let AccessKind::SLoad {
+        addr, slot: guard, ..
+    } = &t.events[GUARD_READ].kind
+    else {
+        panic!("#{GUARD_READ} ليس قراءة: {:?}", t.events[GUARD_READ].kind)
+    };
+    assert_eq!(*addr, c.addr, "على العنوان نفسه");
+    assert_ne!(*guard, c.slot, "وعلى slot غير هدف السلسلة");
+
+    let writes: Vec<usize> = t
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            matches!(&e.kind, AccessKind::SStore { addr, slot, .. }
+                     if *addr == c.addr && slot == guard)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        writes,
+        vec![GUARD_FIRST_WRITE, GUARD_LAST_WRITE],
+        "كتابتان تحيطان بالتنفيذ"
+    );
+
+    let first_call = t
+        .events
+        .iter()
+        .enumerate()
+        .find_map(|(i, e)| {
+            matches!(&e.kind, AccessKind::CallEnter { from, .. } if *from == c.addr).then_some(i)
+        })
+        .expect("نداء صادر عن العنوان");
+    assert_eq!(first_call, c.call, "وهو نداء السلسلة نفسه");
+
+    assert!(
+        GUARD_FIRST_WRITE < first_call,
+        "أول كتابة تسبق كل نداء ⇒ لا نداء بينها وبين القراءة ⇒ تُرفض السلسلة"
+    );
+    assert!(
+        GUARD_LAST_WRITE > first_call,
+        "وآخر كتابة تليه ⇒ لو أخذ `R5` آخرَ كتابة لَقُبِل الحارس نمطًا"
+    );
+
+    assert!(
+        ReentrancyClassic
+            .chains_in_scope_facts(&t)
+            .iter()
+            .all(|f| f.slot != *guard),
+        "ولا سلسلة على الـslot الحارس فعلًا"
     );
 }
