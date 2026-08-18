@@ -13,15 +13,24 @@
 //! [`Outcome`] بثلاث حالات (`D-42` · `G-a`). إجبارها على اثنتين يحوّل نقص
 //! الدليل إلى **نفي كاذب**، وهو ما يمنعه `F-b` حرفيًا.
 //!
-//! ## وثلاثة من ستة شروط محجوبة اليوم
+//! ## الشروط الستة — والحاجز الباقي
 //!
-//! `R1` و`R2` يشترطان `selector`، وهو غير مشتق من `structLogs` الملتقطة
-//! بـ`disableMemory` — صفر ظهور لحقل `memory` في 41,751 خطوة. و`R6` معلَّق
-//! على `R2` بنصّه («داخل `F_inner`»). راجع `docs/13`.
+//! `R1`·`R2` يشترطان `selector`، وهو **متاح** على أدلة الطبقة الجانبية
+//! الملتقطة بـ`enableMemory`، وغائب عن الأدلة الأربع المجمَّدة. و`R6` معلَّق
+//! على `R2` بنصّه («داخل `F_inner`») — فيُقيَّم حيث وُجد زوج، ولا يُقيَّم حيث
+//! لم يوجد.
 //!
-//! فالنتيجة القصوى الممكنة على أدلتنا اليوم هي [`Outcome::Inconclusive`]،
-//! و[`Outcome::PatternCandidate`] **غير قابل للإنتاج**. هذا وصف حالة الدليل،
-//! لا نقص في هذه الشفرة.
+//! فحيث لا زوج، تبقى النتيجة القصوى [`Outcome::Inconclusive`] بسبب
+//! `SelectorUnavailable` كما كانت.
+//!
+//! ## و[`Outcome::PatternCandidate`] لا يزال غير قابل للإنتاج
+//!
+//! **والسبب تغيّر.** لم يعد `R6`؛ صار `E1`: [`ExternalCall`] يطلب `value`،
+//! و`AccessKind::CallEnter` لا يحمله. فحتى إذا تحققت الشروط الستة، لا يُبنى
+//! [`Finding`] — ويُصرَّح بذلك في [`InconclusiveReason::EvidenceIncomplete`]
+//! بدل أن يُخترع الحقل أو تُصدَر إشارة بدليل ناقص.
+//!
+//! هذا وصف حالة الدليل والنموذج، لا نقص في منطق الكشف.
 
 #![forbid(unsafe_code)]
 
@@ -62,6 +71,28 @@ pub enum NoFindingReason {
     OnlyStaticCallsBetween,
     /// نمط mutex: الـslot ضُبط بقيمة غير صفرية قبل النداء وأُعيد بعده.
     GuardDetected { addr: Address, slot: B256 },
+    /// `R6` سقط: `F_inner` دخل، ولم تقع فيه القراءة القديمة.
+    ///
+    /// **نفيٌ مسنود لا تعذّر.** الشرط مُقيَّم بدليل كامل: مدى `F_inner`
+    /// محدود (`exit_at`)، وأحداث التخزين داخله مقروءة، والقيمة السابقة
+    /// معروفة. فالواقعة التي يطلبها `R6` **لم تقع**.
+    NoStaleReadInInner {
+        inner: TimelineFrameId,
+        detail: MissingStaleRead,
+    },
+}
+
+/// لماذا سقط `R6` — **واقعة مقيسة، لا تفسير**.
+///
+/// ولا تقول أيٌّ منها «العقد آمن». تقول ما لم يُرصد داخل `F_inner`، لا أكثر.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingStaleRead {
+    /// لا قراءة على `(addr, S)` داخل `F_inner` إطلاقًا.
+    NoReadOfTarget,
+    /// كُتب الـslot داخل `F_inner` **قبل** أن يُقرأ — فالقراءة ليست قديمة.
+    WrittenBeforeRead,
+    /// قُرئ، وقيمته **تخالف** ما قبل `R5`.
+    ValueDiffers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +104,49 @@ pub enum InconclusiveReason {
         /// عدد سلاسل `R4→R3→R5` التي صمدت أمام النفي الصريح.
         surviving_chains: usize,
     },
+    /// `R6` **لا يُحسم** من الأثر — ليس سقوطًا للشرط.
+    ///
+    /// والفرق هو الفرق نفسه الذي بُني عليه المشروع: «لم تقع» جملةٌ عن
+    /// التنفيذ، و«لا نعرف» جملةٌ عن دليلنا.
+    StaleReadUndetermined {
+        inner: TimelineFrameId,
+        detail: UnknownStaleRead,
+    },
+    /// **الشروط الستة تحققت، والـ`Finding` غير قابل للبناء.**
+    ///
+    /// وهذا ليس تحفّظًا: `03 §6` يجعل `Finding` ناقص `E1..E5` **غير صالح
+    /// بنيويًا**، و[`Finding`] ينفّذ ذلك على مستوى الأنواع. فلا سبيل لإصدار
+    /// إشارة بدليل ناقص — ولا يجوز اختراع الناقص.
+    ///
+    /// فالمخرَج الصادق أن يُقال: النمط استوفى شروطه، ودليلُ الإصدار ناقص.
+    EvidenceIncomplete { missing: MissingEvidence },
+}
+
+/// لماذا تعذّر حسم `R6`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnknownStaleRead {
+    /// مدى `F_inner` **مفتوح**: الأثر لا يسجّل خروجه.
+    ///
+    /// ولا يُفترض أنه يمتد إلى آخر الأثر — فذلك يجعل كل قراءة لاحقة «داخله».
+    InnerSpanOpen,
+    /// قيمة ما قبل `R5` غير معروفة (`SStore.old = None`).
+    ///
+    /// و`old` اختيارية بقياس: أربع كتابات من سبع وخمسين لا سابق معروف لها
+    /// داخل التتبّع (`docs/12 §T-4`). فبلا قيمة سابقة لا تُجرى المقارنة.
+    PriorValueUnknown,
+}
+
+/// حقلُ دليلٍ **يطلبه `03 §6` ولا يحمله النموذج المنفَّذ**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingEvidence {
+    /// `E1.value` — و[`AccessKind::CallEnter`] لا يحمل `value`.
+    ///
+    /// وليست الإضافة ميكانيكية: `CALL`/`CALLCODE` تحملان القيمة في المكدس،
+    /// و`DELEGATECALL` يرث قيمة المُستدعِي، و`STATICCALL` صفرٌ دائمًا. فأربع
+    /// دلالات لحقل واحد — قرارٌ يُتخذ وحده، لا ضمن `R6`.
+    ///
+    /// [`AccessKind::CallEnter`]: evmx_trace::timeline::AccessKind::CallEnter
+    ExternalCallValue,
 }
 
 // ─────────────────────────────────────────────── E1..E5

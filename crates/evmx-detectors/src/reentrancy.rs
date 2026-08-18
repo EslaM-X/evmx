@@ -7,8 +7,12 @@
 //! | `R3` نداء خارجي من الإطار نفسه | **يُقيَّم** |
 //! | `R4` قراءة قبله | **يُقيَّم** |
 //! | `R5` كتابة بعده لنفس `(العنوان, الـslot)` | **يُقيَّم** |
-//! | `R1` · `R2` | **محجوبان** — يشترطان `selector` |
-//! | `R6` | **محجوب** — نصّه «داخل `F_inner`»، و`F_inner` من `R2` |
+//! | `R1` · `R2` | **يُقيَّمان حيث توفّر `selector`** |
+//! | `R6` | **يُقيَّم حيث وُجد زوج** — نصّه «داخل `F_inner`»، و`F_inner` من `R2` |
+//!
+//! و«حيث وُجد زوج» قيدٌ لا تحفّظ: بلا `R1`/`R2` لا `F_inner`، وبلا `F_inner`
+//! لا معنى لـ«داخله». فحيث لا زوج **لا يُقيَّم** `R6` — ولا يُعَدّ ساقطًا.
+//! والفرق هو الفرق بين «لم تقع» و«لم نبحث».
 //!
 //! ولا يُضاف «ذكاء» من عندنا: مطابقة `F_inner` على `(address, code_address)`
 //! بلا `selector` مطابقةٌ أضعف تنتج إطارًا قد لا يكون هو، فتُستبدل بحكم
@@ -20,7 +24,10 @@
 //! مُقيَّم بالكامل: غياب الترتيب، وارتداد النداء، وكون المتخلل `STATICCALL`
 //! وحده، ونمط الحارس.
 
-use crate::{Detector, InconclusiveReason, NoFindingReason, Outcome};
+use crate::{
+    Detector, InconclusiveReason, MissingEvidence, MissingStaleRead, NoFindingReason, Outcome,
+    UnknownStaleRead,
+};
 use evmx_core::{Address, B256};
 use evmx_trace::timeline::{
     AccessKind, AccessTimeline, CallKind, ExitOutcome, SelectorEvidence, TimelineFrameId,
@@ -37,31 +44,70 @@ impl Detector for ReentrancyClassic {
         // `R1`+`R2` يعيّنان الإطارين. ووجودهما **يقيّد نطاق البحث** عن
         // السلسلة، ولا يحسم المخرَج: غيابهما يترك المسار القائم كما هو،
         // فلا حكم سابق يتغيّر لمجرد دخول هذه الطبقة.
-        let chains = chains_in_scope(timeline);
-        if chains.is_empty() {
+        let (frames, scoped) = scoped_chains(timeline);
+        if scoped.is_empty() {
             return Outcome::NoFinding {
                 reason: NoFindingReason::NoReadCallWriteStructure,
             };
         }
 
         let mut negated: Vec<NoFindingReason> = Vec::new();
-        let mut surviving = 0usize;
+        let mut undetermined: Vec<InconclusiveReason> = Vec::new();
+        let mut r6_satisfied = false;
+        // سلاسل صمدت **ولا زوج لها** — `R1`/`R2`/`R6` غير مُقيَّمة عليها.
+        let mut unevaluated = 0usize;
 
-        for chain in &chains {
-            match negate(timeline, chain) {
-                Some(reason) => negated.push(reason),
-                None => surviving += 1,
+        for (chain, inner) in &scoped {
+            if let Some(reason) = negate(timeline, chain) {
+                negated.push(reason);
+                continue;
+            }
+            let Some(ii) = inner else {
+                unevaluated += 1;
+                continue;
+            };
+            let inner_frame = &frames[*ii];
+            match evaluate_r6(timeline, chain, inner_frame) {
+                StaleReadOutcome::Found { .. } => r6_satisfied = true,
+                StaleReadOutcome::Absent(detail, _) => {
+                    negated.push(NoFindingReason::NoStaleReadInInner {
+                        inner: inner_frame.id,
+                        detail,
+                    });
+                }
+                StaleReadOutcome::Undetermined(detail) => {
+                    undetermined.push(InconclusiveReason::StaleReadUndetermined {
+                        inner: inner_frame.id,
+                        detail,
+                    });
+                }
             }
         }
 
-        // سلسلة واحدة لم يسقط أمامها نفيٌ صريح تكفي لمنع ادعاء النفي:
-        // بقيتها معلَّقة على `R1`·`R2`·`R6` المحجوبة.
-        if surviving > 0 {
+        // الشروط الستة تحققت — **ولا تُصدَر إشارة**: `E1` يطلب `value` ولا
+        // يحمله `CallEnter`. و`Finding` ناقصٌ غير صالح بنيويًا (`03 §6`).
+        // فيُصرَّح بالنقص بدل اختراع الحقل.
+        if r6_satisfied {
             return Outcome::Inconclusive {
-                reason: InconclusiveReason::SelectorUnavailable {
-                    surviving_chains: surviving,
+                reason: InconclusiveReason::EvidenceIncomplete {
+                    missing: MissingEvidence::ExternalCallValue,
                 },
             };
+        }
+
+        // سلسلة واحدة لم يسقط أمامها نفيٌ صريح ولا زوج لها تكفي لمنع ادعاء
+        // النفي: `R1`·`R2`·`R6` غير مُقيَّمة عليها.
+        if unevaluated > 0 {
+            return Outcome::Inconclusive {
+                reason: InconclusiveReason::SelectorUnavailable {
+                    surviving_chains: unevaluated,
+                },
+            };
+        }
+
+        // وتعذُّرُ حسم `R6` تعذُّرٌ، لا نفي.
+        if let Some(reason) = undetermined.into_iter().next() {
+            return Outcome::Inconclusive { reason };
         }
 
         Outcome::NoFinding {
@@ -304,16 +350,29 @@ fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
 /// اختبارًا واحدًا، لأن العدّاد يحسبه بنسخته الخاصة. فالحارس كان يحرس
 /// دالةً مساعدة لا الوصل.
 fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
+    scoped_chains(t).1.into_iter().map(|(c, _)| c).collect()
+}
+
+/// السلاسل المعتبَرة، **ومع كلٍّ إطارها الداخلي** إن غطّاها زوج.
+///
+/// وهذا هو المصدر الوحيد: يستعمله [`Detector::run`] والعدّادات المكشوفة
+/// للاختبار. و`None` تعني «لا زوج أصلًا» — أي أن `R1`/`R2`/`R6` غير مُقيَّمة،
+/// لا أنها سقطت.
+fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, Vec<(Chain, Option<usize>)>) {
     let frames = index_frames(t);
     let scan = scan_reentry(&frames);
 
-    let mut chains = collect_chains(t);
-    // `R1`+`R2` يعيّنان الإطارين، ووجودهما **يقيّد نطاق البحث** لا يحسم
-    // المخرَج. وغيابهما يترك المسار القائم كما هو.
-    if !scan.pairs.is_empty() {
-        chains.retain(|c| within_reentry(c, &frames, &scan.pairs));
+    let mut out = Vec::new();
+    for chain in collect_chains(t) {
+        // `R1`+`R2` يعيّنان الإطارين، ووجودهما **يقيّد نطاق البحث** لا يحسم
+        // المخرَج. وغيابهما يترك المسار القائم كما هو.
+        if scan.pairs.is_empty() {
+            out.push((chain, None));
+        } else if let Some(ii) = covering_inner(&chain, &frames, &scan.pairs) {
+            out.push((chain, Some(ii)));
+        }
     }
-    chains
+    (frames, out)
 }
 
 impl ReentrancyClassic {
@@ -336,6 +395,29 @@ impl ReentrancyClassic {
     /// صادرٌ من صاحب التخزين، ولا أنه يقع بين القراءة والكتابة. وإعادةُ
     /// اشتقاق السلسلة داخل الاختبار هي عين العطب الذي أسقط هذا العدّاد نفسه
     /// من قبل: حارسٌ يحرس نسخته لا الشفرة.
+    /// حصيلة `R6` لكل سلسلة معتبَرة — **بالمسار الذي يستعمله `run`**.
+    ///
+    /// `None` تعني «لا زوج يغطّيها»، أي أن `R6` **لم يُقيَّم** — لا أنه سقط.
+    pub fn stale_reads_in_scope(
+        &self,
+        t: &AccessTimeline,
+    ) -> Vec<(ChainFacts, Option<StaleReadOutcome>)> {
+        let (frames, scoped) = scoped_chains(t);
+        scoped
+            .iter()
+            .map(|(c, inner)| {
+                let facts = ChainFacts {
+                    addr: c.addr,
+                    slot: c.slot,
+                    read: c.read,
+                    call: c.call,
+                    write: c.write,
+                };
+                (facts, inner.map(|ii| evaluate_r6(t, c, &frames[ii])))
+            })
+            .collect()
+    }
+
     pub fn chains_in_scope_facts(&self, t: &AccessTimeline) -> Vec<ChainFacts> {
         chains_in_scope(t)
             .iter()
@@ -358,13 +440,83 @@ impl ReentrancyClassic {
 ///
 /// وهذا **تقييد نطاق لا حكم**: لا يُسقط سلسلة إلى نفي، ولا يرفع أخرى إلى
 /// إشارة. يحصر البحث حيث يعني `R1`+`R2` شيئًا.
-fn within_reentry(chain: &Chain, frames: &[IndexedFrame], pairs: &[(usize, usize)]) -> bool {
-    pairs.iter().any(|(oi, ii)| {
+fn covering_inner(
+    chain: &Chain,
+    frames: &[IndexedFrame],
+    pairs: &[(usize, usize)],
+) -> Option<usize> {
+    pairs.iter().find_map(|(oi, ii)| {
         let (outer, inner) = (&frames[*oi], &frames[*ii]);
-        chain.addr == outer.identity.address
+        (chain.addr == outer.identity.address
             && chain.read >= outer.enter_at
-            && chain.call <= inner.enter_at
+            && chain.call <= inner.enter_at)
+            .then_some(*ii)
     })
+}
+
+// ═══════════════════════════════════════════════════════ `R6`
+
+/// حصيلة `R6` — **ثلاثية**، كسائر ما في هذا المشروع.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleReadOutcome {
+    /// قراءة على `(addr, S)` داخل `F_inner`، **قبل أي كتابة**، بقيمة ما قبل
+    /// `R5`. أي أن الإطار المُعيد للدخول رأى الحالة **القديمة**.
+    Found { at: usize, value: B256 },
+    /// الواقعة **لم تقع** — نفيٌ مسنود بدليل كامل.
+    Absent(MissingStaleRead, Option<usize>),
+    /// الدليل **لا يحسم**.
+    Undetermined(UnknownStaleRead),
+}
+
+/// `R6`: «داخل `F_inner`: `SLoad(addr, S)` قبل أي `SStore(addr, S)`، وبقيمة
+/// تساوي ما قبل `R5`» — `03 §6` حرفيًا.
+///
+/// # «داخل» تعني المدى، لا الإطار وحده
+///
+/// المسح على `[enter_at, exit_at]` — أي شجرة تنفيذ `F_inner` كاملة، بما فيها
+/// ما استدعاه. والتصفية على `addr` تُبقي أحداث صاحب التخزين وحده، فيشمل ذلك
+/// `DELEGATECALL` الذي يبقي المخزن للمُستدعِي.
+///
+/// # ولا يُحسم ما لا دليل عليه
+///
+/// مدًى مفتوح أو قيمةٌ سابقة مجهولة ⇒ [`StaleReadOutcome::Undetermined`]. ولو
+/// عوملت أيٌّ منهما «غيابًا» لصار نقصُ الدليل نفيًا.
+fn evaluate_r6(t: &AccessTimeline, chain: &Chain, inner: &IndexedFrame) -> StaleReadOutcome {
+    let AccessKind::SStore { old, .. } = &t.events[chain.write].kind else {
+        unreachable!("الفهرس من `collect_chains`");
+    };
+    let Some(prior) = old else {
+        return StaleReadOutcome::Undetermined(UnknownStaleRead::PriorValueUnknown);
+    };
+    let Some(end) = inner.exit_at else {
+        return StaleReadOutcome::Undetermined(UnknownStaleRead::InnerSpanOpen);
+    };
+
+    for (at, event) in t
+        .events
+        .iter()
+        .enumerate()
+        .take(end + 1)
+        .skip(inner.enter_at)
+    {
+        match &event.kind {
+            // كتابةٌ سبقت القراءة ⇒ ما بعدها ليس «قديمًا».
+            AccessKind::SStore { addr, slot, .. } if *addr == chain.addr && *slot == chain.slot => {
+                return StaleReadOutcome::Absent(MissingStaleRead::WrittenBeforeRead, Some(at));
+            }
+            AccessKind::SLoad { addr, slot, value }
+                if *addr == chain.addr && *slot == chain.slot =>
+            {
+                return if value == prior {
+                    StaleReadOutcome::Found { at, value: *value }
+                } else {
+                    StaleReadOutcome::Absent(MissingStaleRead::ValueDiffers, Some(at))
+                };
+            }
+            _ => {}
+        }
+    }
+    StaleReadOutcome::Absent(MissingStaleRead::NoReadOfTarget, None)
 }
 
 /// النفي الصريح — كل ما لا يحتاج `selector`.

@@ -19,8 +19,12 @@
 
 use evmx_core::Address;
 use evmx_detectors::reentrancy::ReentrancyClassic;
+use evmx_detectors::reentrancy::StaleReadOutcome;
 use evmx_detectors::reentrancy::{index_frames, scan_reentry};
-use evmx_detectors::{Detector, InconclusiveReason, NoFindingReason, Outcome};
+use evmx_detectors::{
+    Detector, InconclusiveReason, MissingEvidence, MissingStaleRead, NoFindingReason, Outcome,
+    UnknownStaleRead,
+};
 use evmx_trace::timeline::{
     AccessKind, AccessTimeline, CallKind, ExitOutcome, timeline_from_struct_logs,
 };
@@ -391,21 +395,29 @@ fn the_restriction_narrows_the_search_without_emptying_it() {
     assert!(after > 0, "**ولا يُفرغ** — وهذا ما لم يثبته 9102");
 }
 
-/// **والسلسلة الناجية تُقيَّم فعلًا** — لا تُعَدّ ثم تُهمَل.
+/// **والسلسلة الناجية تُقيَّم حتى النهاية** — لا تُعَدّ ثم تُهمَل.
 ///
-/// `run` يمرّرها على [`negate`], فتصمد أمام النفي الصريح، فيخرج
-/// `INCONCLUSIVE` بعددها. وهذا هو **أثر الوصل في الحكم**: لولا المرور بها
-/// لخرج `NO_READ_CALL_WRITE_STRUCTURE` كما في `9102`.
+/// `run` يمرّرها على [`negate`] فتصمد، ثم على `R6` فيسقط بواقعة مقيسة:
+/// `F_inner` دخل ولم يقرأ هدف السلسلة إطلاقًا.
 ///
-/// **وليس هذا اكتشافًا.** `INCONCLUSIVE` تصريحٌ بأن الدليل لا يكفي: `R6`
-/// محجوب. و`PATTERN_CANDIDATE` هنا كان سيكون إخفاقًا.
+/// # وهذا الحكم **تغيّر عمدًا**
+///
+/// كان `INCONCLUSIVE { SelectorUnavailable { surviving_chains: 1 } }` — أي
+/// «الدليل لا يكفي». وصار نفيًا مسنودًا، لأن الدليل **صار يكفي**: مدى
+/// `F_inner` محدود، وأحداثه مقروءة، والقيمة السابقة معروفة.
+///
+/// وهو **الحكم الوحيد** الذي تغيّر بدخول `R6`. وسائر الأدلة لا زوج فيها،
+/// فـ`R6` لا يُقيَّم عليها ولا يمسّ أحكامها.
 #[test]
 fn the_surviving_chain_reaches_the_downstream_rules() {
     match ReentrancyClassic.run(&timeline_from_memory_layer(SURVIVING_CHAIN)) {
-        Outcome::Inconclusive {
-            reason: InconclusiveReason::SelectorUnavailable { surviving_chains },
-        } => assert_eq!(surviving_chains, CHAINS_AFTER),
-        other => panic!("متوقَّع INCONCLUSIVE بسلسلة ناجية، وُجد {other:?}"),
+        Outcome::NoFinding {
+            reason: NoFindingReason::NoStaleReadInInner { inner, detail },
+        } => {
+            assert_eq!(inner, INNER_FRAME);
+            assert_eq!(detail, MissingStaleRead::NoReadOfTarget);
+        }
+        other => panic!("متوقَّع نفيًا مسنودًا من `R6`، وُجد {other:?}"),
     }
 }
 
@@ -926,4 +938,231 @@ fn the_first_write_rule_rejects_the_guard_slot() {
             .all(|f| f.slot != *guard),
         "ولا سلسلة على الـslot الحارس فعلًا"
     );
+}
+
+// ═════════════════════════ `R6` — القراءة القديمة داخل `F_inner`
+
+/// `F_inner` في `9103` — المعرّف مقيس.
+const INNER_FRAME: evmx_trace::timeline::TimelineFrameId =
+    evmx_trace::timeline::TimelineFrameId(19);
+
+/// مداه: ثلاثة أحداث، وخروجه **ارتداد**.
+const INNER_SPAN: (usize, usize) = (129, 131);
+
+/// **`R6` يسقط في `9103` بواقعة، لا بتعذّر.**
+///
+/// `F_inner` دخل، وقرأ `slot 0x0c` — علم القفل — ثم ارتدّ. ولم يقرأ هدف
+/// السلسلة (`slot 8`) إطلاقًا. فالواقعة التي يطلبها `R6` **لم تقع**.
+///
+/// وهذا نفيٌ مسنود لا «لا نعرف»: المدى محدود، والأحداث داخله مقروءة كلها،
+/// والقيمة السابقة معروفة. فلا شيء ينقص للحسم.
+#[test]
+fn r6_is_absent_in_9103_because_the_inner_frame_never_read_the_target() {
+    let t = timeline_from_memory_layer(SURVIVING_CHAIN);
+    let scoped = ReentrancyClassic.stale_reads_in_scope(&t);
+
+    assert_eq!(scoped.len(), CHAINS_AFTER, "سلسلة معتبَرة واحدة");
+    let (chain, r6) = &scoped[0];
+
+    assert_eq!(
+        *r6,
+        Some(StaleReadOutcome::Absent(
+            MissingStaleRead::NoReadOfTarget,
+            None
+        )),
+        "لا قراءة على الهدف داخل `F_inner`"
+    );
+
+    // والواقعة المقابلة: داخل المدى قراءةٌ واحدة، وليست على الهدف.
+    let inner = index_frames(&t)
+        .into_iter()
+        .find(|f| f.id == INNER_FRAME)
+        .expect("الإطار الداخلي مفهرس");
+    assert_eq!(
+        (inner.enter_at, inner.exit_at),
+        (INNER_SPAN.0, Some(INNER_SPAN.1))
+    );
+
+    let mut reads_in_span = Vec::new();
+    for e in &t.events[inner.enter_at..=inner.exit_at.unwrap()] {
+        if let AccessKind::SLoad { addr, slot, .. } = &e.kind {
+            reads_in_span.push((*addr, *slot));
+        }
+    }
+    assert_eq!(reads_in_span.len(), 1, "قراءة واحدة داخل `F_inner`");
+    assert_eq!(reads_in_span[0].0, chain.addr, "على العنوان نفسه");
+    assert_ne!(
+        reads_in_span[0].1, chain.slot,
+        "وعلى slot آخر — علم القفل، لا هدف السلسلة"
+    );
+
+    // وخرج بارتداد: المحاولة رُفضت في وقت التنفيذ.
+    assert!(
+        matches!(
+            t.events[inner.exit_at.unwrap()].kind,
+            AccessKind::CallExit {
+                outcome: ExitOutcome::Reverted
+            }
+        ),
+        "`F_inner` ارتدّ — والقفل هو ما ردّه"
+    );
+}
+
+/// **و`R6` لا يُقيَّم حيث لا زوج** — فلا يمسّ حكمًا قائمًا.
+///
+/// `0002` بلا `selector` فبلا زوج. فكل سلسلة معتبَرة تعود بـ`None`، والحكم
+/// يبقى `INCONCLUSIVE { SelectorUnavailable }` كما كان قبل `R6`.
+#[test]
+fn r6_is_not_evaluated_where_no_pair_exists() {
+    let t = timeline("0002-nested-defi");
+    let scoped = ReentrancyClassic.stale_reads_in_scope(&t);
+
+    assert!(!scoped.is_empty(), "سلاسل موجودة");
+    assert!(
+        scoped.iter().all(|(_, r6)| r6.is_none()),
+        "لا زوج ⇒ `R6` غير مُقيَّم — لا ساقط"
+    );
+    assert!(matches!(
+        ReentrancyClassic.run(&t),
+        Outcome::Inconclusive {
+            reason: InconclusiveReason::SelectorUnavailable { .. }
+        }
+    ));
+}
+
+// ───────────────────────── الفرعان الآخران، بأدلة مُصنَّعة
+
+const X: &str = "0x0000000000000000000000003333333333333333333333333333333333333333";
+const Y: &str = "0x0000000000000000000000004444444444444444444444444444444444444444";
+const ZERO: &str = "0x0000000000000000000000000000000000000000000000000000000000000000";
+
+/// خطوة `structLogs` واحدة.
+fn step(pc: usize, op: &str, depth: u32, stack: &[&str], extra: &str) -> String {
+    let stack = stack
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"pc":{pc},"op":"{op}","gas":100,"gasCost":1,"depth":{depth},"stack":[{stack}]{extra}}}"#
+    )
+}
+
+/// نداء بـ`argsLength = 0` ⇒ [`SelectorEvidence::NoCalldata`] — وهي **هوية
+/// قابلة للمطابقة**، فتكفي لتكوين زوج `Same` بلا ذاكرة.
+fn call_step(pc: usize, depth: u32, callee: &str) -> String {
+    // المكدس من الأسفل: argsLength, argsOffset, value, to, gas
+    step(
+        pc,
+        "CALL",
+        depth,
+        &["0x0", "0x0", "0x0", callee, "0xffff"],
+        "",
+    )
+}
+
+fn sload_step(pc: usize, depth: u32) -> String {
+    step(
+        pc,
+        "SLOAD",
+        depth,
+        &[ZERO],
+        &format!(r#","storage":{{"{ZERO}":"{ZERO}"}}"#),
+    )
+}
+
+fn wrap(steps: Vec<String>) -> String {
+    format!(
+        r#"{{"structLogs":[{}],"gas":1,"failed":false,"returnValue":"0x"}}"#,
+        steps.join(",")
+    )
+}
+
+/// إعادة دخول **مكتملة**: `F_inner` يقرأ هدف السلسلة بالقيمة القديمة.
+///
+/// ```text
+/// CALL  →X   d1        دخول F_outer
+/// SLOAD      d2        R4
+/// CALL  →Y   d2        R3
+/// CALL  →X   d3        دخول F_inner (نفس الهوية)
+/// SLOAD      d4        R6 — القراءة القديمة
+/// STOP       d4
+/// SSTORE     d2        R5
+/// ```
+fn synthetic_stale_read() -> String {
+    wrap(vec![
+        call_step(0, 1, X),
+        sload_step(1, 2),
+        call_step(2, 2, Y),
+        call_step(3, 3, X),
+        sload_step(4, 4),
+        step(5, "STOP", 4, &[], ""),
+        step(6, "SSTORE", 2, &["0x2", ZERO], ""),
+        step(7, "STOP", 2, &[], ""),
+    ])
+}
+
+/// وإعادة دخول **لم تُغلَق**: الأثر ينتهي و`F_inner` مفتوح.
+fn synthetic_open_inner() -> String {
+    wrap(vec![
+        call_step(0, 1, X),
+        sload_step(1, 2),
+        call_step(2, 2, Y),
+        step(3, "STOP", 3, &[], ""),
+        step(4, "SSTORE", 2, &["0x2", ZERO], ""),
+        call_step(5, 2, X),
+        step(6, "PUSH1", 3, &[], ""),
+    ])
+}
+
+fn run_raw(raw: &str) -> Outcome {
+    ReentrancyClassic.run(&timeline_from_struct_logs(raw, root(), STEP_LIMIT).unwrap())
+}
+
+/// **`R6` يتحقق — ولا تخرج إشارة.**
+///
+/// الشروط الستة كلها مستوفاة على هذا الدليل المُصنَّع. ومع ذلك لا
+/// `PATTERN_CANDIDATE`: `E1` في `03 §6` يطلب `value`، و`CallEnter` لا يحمله،
+/// و[`Finding`] ناقصٌ **غير صالح بنيويًا**.
+///
+/// فالمخرَج الصادق تصريحٌ بنقص الدليل — لا اختراعُ الحقل، ولا إشارةٌ ناقصة،
+/// ولا نفيٌ كاذب.
+#[test]
+fn r6_satisfied_still_yields_no_signal_because_e1_is_unbuildable() {
+    match run_raw(&synthetic_stale_read()) {
+        Outcome::Inconclusive {
+            reason: InconclusiveReason::EvidenceIncomplete { missing },
+        } => assert_eq!(missing, MissingEvidence::ExternalCallValue),
+        other => panic!("متوقَّع تصريحًا بنقص `E1`، وُجد {other:?}"),
+    }
+}
+
+/// **والفرع مبلوغ فعلًا**: `R6` يعطي `Found` على هذا الدليل.
+///
+/// بلا هذا قد يمرّ الاختبار أعلاه لسببٍ آخر تمامًا.
+#[test]
+fn the_synthetic_reentry_actually_satisfies_r6() {
+    let t = timeline_from_struct_logs(&synthetic_stale_read(), root(), STEP_LIMIT).unwrap();
+    let scoped = ReentrancyClassic.stale_reads_in_scope(&t);
+
+    assert_eq!(scoped.len(), 1, "سلسلة واحدة داخل الزوج");
+    assert!(
+        matches!(scoped[0].1, Some(StaleReadOutcome::Found { .. })),
+        "متوقَّع `Found`، وُجد {:?}",
+        scoped[0].1
+    );
+}
+
+/// **ومدًى مفتوح ⇒ تعذُّر، لا نفي.**
+///
+/// `F_inner` دخل ولم يُغلَق. ولو عومل مداه ممتدًّا إلى آخر الأثر لصار الحكم
+/// نفيًا مسنودًا — نفيًا مبنيًّا على جهلٍ بحدود الإطار.
+#[test]
+fn an_open_inner_span_is_undetermined_not_a_negative() {
+    match run_raw(&synthetic_open_inner()) {
+        Outcome::Inconclusive {
+            reason: InconclusiveReason::StaleReadUndetermined { detail, .. },
+        } => assert_eq!(detail, UnknownStaleRead::InnerSpanOpen),
+        other => panic!("متوقَّع تعذُّرًا، وُجد {other:?}"),
+    }
 }
