@@ -501,3 +501,64 @@ fn every_side_layer_fixture_matches_its_recorded_hash() {
 
     assert!(checked >= 4, "أربعة أدلة على الأقل، فُحص {checked}");
 }
+
+/// دليل `B-3` — `Uniswap V4`. وقيمته كلها معلَّقة على مُحدِّداته: الزوج
+/// `Same` هو `swap` يعيد دخول `swap`، ولا يقوم ذلك إلا بها.
+const V4: &str = "9105-v4-candidate";
+
+/// إطارات `callTracer` بلا نظير في `structLogs`: **خمسة، كلها بلا شفرة**.
+///
+/// أربعةُ تحويلِ أثير إلى حسابات، وواحدٌ نداءُ **precompile** (`0x…01`).
+/// وكلاهما لا يرفع العمق، فلا يظهر في `structLogs` — وهو ما نصّ عليه
+/// `03 §5` قبل أن يُقاس هنا.
+const V4_SKIPPED: usize = 5;
+
+/// **مُحدِّدات `9105` تطابق `callTracer` الخاص بها، إطارًا إطارًا.**
+///
+/// أربعة وخمسون نداءً، **صفر خلاف**. وهذا شرطُ الثقة في `B-3`: لو انزلق
+/// مُحدِّد واحد لانهار الزوج، ومعه الإشارة كلها.
+#[test]
+fn the_v4_candidate_selectors_agree_with_its_own_call_tracer() {
+    let mine = side_calls(V4);
+    let theirs = side_tracer_frames(V4);
+
+    assert!(mine.len() >= 50, "دليل غنيّ فعلًا: {} نداءً", mine.len());
+
+    let mut skipped = Vec::new();
+    let mut i = 0usize;
+    for m in &mine {
+        while i < theirs.len() && !agrees(&theirs[i], m) {
+            skipped.push(theirs[i]);
+            i += 1;
+        }
+        assert!(
+            i < theirs.len(),
+            "إطار من الذاكرة بلا نظير: {:?} {:?}",
+            m.0,
+            m.1
+        );
+        i += 1;
+    }
+    while i < theirs.len() {
+        skipped.push(theirs[i]);
+        i += 1;
+    }
+
+    assert_eq!(
+        skipped.len(),
+        V4_SKIPPED,
+        "خمسة فوارق متوقَّعة (بلا شفرة + precompile)، وُجد {skipped:?}"
+    );
+}
+
+/// وكلها مشتقّة فعلًا — لا `Unavailable` واحد.
+#[test]
+fn the_v4_candidate_has_no_unavailable_selector() {
+    assert_eq!(
+        side_calls(V4)
+            .iter()
+            .filter(|(_, s)| matches!(s, SelectorEvidence::Unavailable))
+            .count(),
+        0
+    );
+}

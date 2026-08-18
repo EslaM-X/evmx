@@ -1244,16 +1244,15 @@ fn a_delegate_call_carries_no_value_operand_into_the_evidence() {
     assert_eq!(via_call.e1.value, Some(evmx_core::U256::ZERO));
 }
 
-/// **ولا إشارة على أي دليل حقيقي عندنا** — بعد أن صارت الإشارة ممكنة.
+/// **الأدلة الثمانية السلبية تبقى سلبية** — و`9105` وحده يخرج عنها.
 ///
 /// قبل `B-4` كان هذا الحدّ يسري بحكم البناء: لا `Finding` يُبنى أصلًا. والآن
-/// يُبنى، فصار الحدّ **دعوى قابلة للسقوط** — ولذلك يُختبَر على الأدلة السبعة
-/// كلها، بما فيها طبقة الذاكرة التي وُجد فيها زوج `Same` حقيقي.
+/// يُبنى، فصار **دعوى قابلة للسقوط**.
 ///
-/// وسقوطه يعني أحد أمرين: إمّا وجدنا إيجابًا حقيقيًا (وذاك `B-3`، ويُراجَع
-/// قبل أن يُصدَّق)، وإمّا كسرنا شرطًا. ولا يُعدَّل هذا الاختبار قبل الفصل.
+/// وسقوطُ أيٍّ من هذه الثمانية يعني أحد أمرين: إمّا إيجابٌ جديد يُراجَع قبل
+/// أن يُصدَّق، وإمّا شرطٌ انكسر. ولا يُعدَّل هذا الاختبار قبل الفصل بينهما.
 #[test]
-fn no_real_evidence_produces_a_candidate() {
+fn the_eight_negative_fixtures_stay_negative() {
     for name in [
         "0001-simple-transfer",
         "0002-nested-defi",
@@ -1265,11 +1264,151 @@ fn no_real_evidence_produces_a_candidate() {
             "{name}: إشارة على دليل حقيقي — راجع قبل التصديق"
         );
     }
-    for name in [SAME_PAIR, SAME_PAIR_WITH_CHAINS, SURVIVING_CHAIN] {
+    for name in [
+        SAME_PAIR,
+        SAME_PAIR_WITH_CHAINS,
+        SURVIVING_CHAIN,
+        PROXY_NO_CHAIN,
+    ] {
         let outcome = ReentrancyClassic.run(&timeline_from_memory_layer(name));
         assert!(
             !matches!(outcome, Outcome::PatternCandidate(_)),
             "{name}: إشارة على دليل حقيقي — راجع قبل التصديق"
         );
     }
+}
+
+// ═════════════════ `B-3` — أول `PATTERN_CANDIDATE` على دليل حقيقي
+
+/// معاملة mainnet على **Uniswap V4 PoolManager**.
+///
+/// # ما تثبته — بالضبط
+///
+/// أن الشروط الستة تتحقق على **دليل حقيقي**، وأن `E1`..`E5` تُبنى منه. أي أن
+/// مسار الكشف يعمل خارج المُصنَّعات.
+///
+/// # وما **لا** تثبته
+///
+/// **ليست ثغرة، ولا يُدّعى أنها ثغرة.** البنية هنا معمارية `V4` المقصودة:
+/// `PoolManager.swap` (`0xf3cd914c`) ينادي hook، والـhook يعود فينادي `swap`
+/// نفسه. فيقرأ الإطارُ الداخلي `slot0` قبل أن يكتبه الخارجي.
+///
+/// و`PATTERN_CANDIDATE` في هذا المشروع يعني — بنصّ `06 v0.4` — «إشارة بأدلة
+/// كاملة، لا ادعاء أقوى». وهذا بالضبط حدّه هنا.
+///
+/// # وقيمته المنهجية
+///
+/// أنه يقيس **معدّل الإشارة على معمارٍ مشروع**: نمطُ ردّ النداء في `V4`
+/// يستوفي `R1`..`R6` كاملة. فأيّ قراءة لهذه الإشارة على أنها ثغرة تكون
+/// خطأً، والتمييز بينهما يحتاج `R7`+ لم تُعرَّف بعد.
+const V4_CANDIDATE: &str = "9105-v4-candidate";
+
+/// وأرقامه مقيسة من المنفِّذ.
+const V4_PAIRS: usize = 2;
+const V4_CHAINS_BEFORE: usize = 8;
+const V4_CHAINS_AFTER: usize = 4;
+const V4_R6_FOUND: usize = 3;
+const V4_R6_VALUE_DIFFERS: usize = 1;
+
+/// **الشروط الستة تتحقق على دليل حقيقي، وتُبنى `E1`..`E5` منه.**
+#[test]
+fn a_real_transaction_produces_a_candidate_with_complete_evidence() {
+    let t = timeline_from_memory_layer(V4_CANDIDATE);
+    let scan = scan_reentry(&index_frames(&t));
+    assert_eq!(scan.pairs.len(), V4_PAIRS);
+    assert_eq!(scan.undecidable, 0, "الذاكرة مفعّلة");
+
+    assert_eq!(
+        ReentrancyClassic.chain_count_unrestricted(&t),
+        V4_CHAINS_BEFORE
+    );
+    assert_eq!(
+        ReentrancyClassic.chain_count_within_pairs(&t),
+        V4_CHAINS_AFTER
+    );
+
+    let Outcome::PatternCandidate(f) = ReentrancyClassic.run(&t) else {
+        panic!("متوقَّع إشارة، وُجد {:?}", ReentrancyClassic.run(&t))
+    };
+
+    // الأدلة الخمسة متسقة فيما بينها — لا وجودها فحسب.
+    assert_eq!(f.e1.from, f.e2.addr, "النداء صادر من صاحب التخزين");
+    assert_ne!(f.e1.to, f.e1.from, "وخارجي");
+    assert_eq!((f.e2.addr, f.e2.slot), (f.e3.addr, f.e3.slot));
+    assert_eq!(f.e3.old, Some(f.e2.value), "الكتابة على ما قُرئ قبل النداء");
+    assert_ne!(f.e3.new, f.e2.value, "والحالة تغيّرت");
+
+    assert!(f.e2.seq < f.e1.seq && f.e1.seq < f.e3.seq, "`R4 → R3 → R5`");
+
+    assert_eq!(f.e4.lineage.first(), Some(&f.e4.outer));
+    assert_eq!(f.e4.lineage.last(), Some(&f.e4.inner));
+    assert_ne!(f.e4.outer, f.e4.inner);
+
+    assert_eq!(f.e5.frame, f.e4.inner, "القراءة القديمة داخل `F_inner`");
+    assert_eq!((f.e5.addr, f.e5.slot), (f.e2.addr, f.e2.slot));
+    assert_eq!(f.e5.stale_value, f.e2.value, "رأى ما قُرئ قبل النداء");
+    assert!(f.e1.seq < f.e5.seq && f.e5.seq < f.e3.seq);
+}
+
+/// **ومقارنة القيمة في `R6` تميّز على دليل حقيقي، لا على مُصنَّع فقط.**
+///
+/// أربع سلاسل داخل الزوجين: **ثلاث** قراءتها القديمة تساوي ما قبل `R5`،
+/// و**واحدة** تخالفها. فالشرط يفصل بين حالتين واقعتين في المعاملة نفسها.
+///
+/// ولولا هذه الواحدة لكان `ValueDiffers` فرعًا لم يبلغه دليل حقيقي قط.
+#[test]
+fn the_value_comparison_separates_real_chains_within_one_transaction() {
+    let t = timeline_from_memory_layer(V4_CANDIDATE);
+    let scoped = ReentrancyClassic.stale_reads_in_scope(&t);
+    assert_eq!(scoped.len(), V4_CHAINS_AFTER);
+
+    let found = scoped
+        .iter()
+        .filter(|(_, r6)| matches!(r6, Some(StaleReadOutcome::Found { .. })))
+        .count();
+    let differs = scoped
+        .iter()
+        .filter(|(_, r6)| {
+            matches!(
+                r6,
+                Some(StaleReadOutcome::Absent(MissingStaleRead::ValueDiffers, _))
+            )
+        })
+        .count();
+
+    assert_eq!(found, V4_R6_FOUND);
+    assert_eq!(differs, V4_R6_VALUE_DIFFERS, "قراءة قديمة بقيمة مختلفة");
+    assert_eq!(found + differs, V4_CHAINS_AFTER, "لا حالة ثالثة");
+}
+
+/// دليلٌ ثالث: **وكيلٌ (proxy) يجعل الفرزَ بلا مُحدِّد يخطئ.**
+///
+/// `0x8dd652e5…` وكيل يفوّض كل نداء إلى `0x7ca7b5ea…`. ففرزٌ يطابق على
+/// `(العنوان, الشفرة)` وحدهما يجد **أحد عشر** زوجًا، و`R1` بمُحدِّده يجد
+/// **واحدًا**. والسلاسل المعتبَرة `4 ← 0`.
+///
+/// وهو ما رشّحه فرزُ `B-3` ورفضه المنفِّذ — فبقي هنا دليلًا على أن التضييق
+/// بالمُحدِّد يعمل على معمار وكيلٍ حقيقي، لا على مُصنَّع.
+const PROXY_NO_CHAIN: &str = "9104-proxy-selector-narrows";
+
+#[test]
+fn the_selector_narrows_eleven_proxy_pairs_to_one() {
+    let t = timeline_from_memory_layer(PROXY_NO_CHAIN);
+    let scan = scan_reentry(&index_frames(&t));
+
+    assert_eq!(scan.pairs.len(), 1, "زوج واحد بعد فحص المُحدِّد");
+    assert_eq!(scan.undecidable, 0);
+    assert_eq!(ReentrancyClassic.chain_count_unrestricted(&t), 5);
+    assert_eq!(
+        ReentrancyClassic.chain_count_within_pairs(&t),
+        0,
+        "ولا سلسلة تقع داخل ذلك الزوج"
+    );
+
+    assert!(matches!(
+        ReentrancyClassic.run(&t),
+        Outcome::NoFinding {
+            reason: NoFindingReason::NoReadCallWriteStructure
+        }
+    ));
 }
