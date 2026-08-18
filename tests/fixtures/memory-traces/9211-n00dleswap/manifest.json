@@ -1,0 +1,20 @@
+{
+    "schema":  "1",
+    "note":  "structLogs captured with enableMemory=true. Stored OUTSIDE sources/ because sources/ is frozen and enters content_hash. Hash is over the UNCOMPRESSED payload.",
+    "fixture":  "9211-n00dleswap",
+    "tx_hash":  "0x8037b3dc0bf9d5d396c10506824096afb8125ea96ada011d35faa89fa3893aea",
+    "id":  "S7",
+    "method":  "debug_traceTransaction",
+    "tracer":  "structLogs",
+    "config":  "enableMemory=true",
+    "source_host":  "docs-demo.quiknode.pro",
+    "source_note":  "demo endpoint - \u0644\u064a\u0633 \u0645\u0632\u0648\u0651\u062f\u064b\u0627 \u0645\u0639\u062a\u0645\u062f\u064b\u0627; \u064a\u064f\u0633\u062a\u0639\u0645\u0644 \u0644\u0623\u0646\u0647 \u0627\u0644\u0648\u062d\u064a\u062f \u0627\u0644\u0645\u0642\u064a\u0633 \u0627\u0644\u0630\u064a \u064a\u062e\u062f\u0645 struct logger",
+    "stored_as":  "S7.raw.gz",
+    "payload_bytes":  98531504,
+    "on_disk_bytes":  2192505,
+    "steps":  91949,
+    "reference_steps":  91949,
+    "steps_with_memory":  91949,
+    "raw_sha256":  "0x0c027aede6d7035e73e3657858418e100cea9e3399c6ee2e0af859ec2df8075a",
+    "latency_ms":  97770
+}

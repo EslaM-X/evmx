@@ -1,13 +1,20 @@
 //! `B-5` — الحكم على حوادث **موثَّقة ومنشورة**، لا على أدلة اخترعناها.
 //!
 //! المصدر: `pcaversaccio/reentrancy-attacks`. وكل hash **مُتحقَّق منه على
-//! السلسلة**: المعاملة موجودة، وتاريخ بلوكها يطابق التاريخ المنشور. راجع
-//! `docs/20`.
+//! السلسلة**: المعاملة موجودة، وتاريخ بلوكها يطابق التاريخ المنشور
+//! (`docs/20 §1`).
 //!
-//! ## وحدّ ما يثبته هذا الملف
+//! ## أهم ما يقيسه هذا الملف
 //!
-//! أن الـdetector يُنتج على هذه الأدلة ما هو **مقيس** منه. لا أكثر: أربعٌ من
-//! ثمانٍ وعشرين، وليست عيّنة تمثيلية.
+//! **حدَّ التغطية**، لا عددَ النجاحات. اثنتا عشرة حادثة حُكم عليها، فانقسمت
+//! قسمين حادّين:
+//!
+//! * **خمسٌ** فيها إعادة دخول بنفس المُحدِّد ⇒ `PATTERN_CANDIDATE`.
+//! * **وسبعٌ** فيها إعادة دخول **بمُحدِّد آخر** ⇒ خارج نطاق `classic` بنصّه.
+//!
+//! والسبع ليست `false negative`: `R1`/`R2` يشترطان **نفس** الهوية، ومنها
+//! المُحدِّد. فهي صنفٌ آخر — `cross-function reentrancy` — يحتاج detector
+//! آخر، لا تخفيفًا لهذا.
 
 use evmx_core::Address;
 use evmx_detectors::reentrancy::{ReentrancyClassic, index_frames, scan_reentry};
@@ -18,7 +25,7 @@ use evmx_trace::timeline::{
 use std::io::Read;
 use std::path::PathBuf;
 
-const STEP_LIMIT: usize = 1_000_000;
+const STEP_LIMIT: usize = 5_000_000;
 
 fn timeline_of(fixture: &str) -> AccessTimeline {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -34,99 +41,161 @@ fn timeline_of(fixture: &str) -> AccessTimeline {
     timeline_from_struct_logs(&raw, root, STEP_LIMIT).unwrap()
 }
 
-/// حادثة `Visor Finance` · 2021-12-21 · بلوك 13,849,007.
-const VISOR: &str = "9201-visor-finance";
+/// الحوادث التي تُنتج إشارة — `(الدليل, أزواج, سلاسل قبل, سلاسل بعد)`.
+///
+/// كلها مقيسة من المنفِّذ.
+const DETECTED: [(&str, usize, usize, usize); 5] = [
+    ("9201-visor-finance", 2, 1, 1),
+    ("9205-chainpaint", 1640, 250, 239),
+    ("9208-revest", 2, 57, 7),
+    ("9211-n00dleswap", 36, 112, 10),
+    ("9212-hypebears", 4290, 66, 65),
+];
 
-/// **أول رصدٍ لبنية `R1`..`R6` على معاملةِ حادثةٍ موثَّقة.**
+/// **خمس حوادث موثَّقة تُنتج إشارة بأدلة كاملة.**
 ///
-/// البنية المقروءة من الأثر:
-///
-/// ```text
-/// F_outer  0x10c509aa…  sel 0x2e88fb97     خزنة Visor
-///   ├─ 0xc9f27a50…  sel 0x2e2d2984         عقد المهاجم
-///   └─── F_inner  0x10c509aa…  sel 0x2e88fb97
-/// ```
-///
-/// والقراءة القديمة داخل `F_inner` تساوي ما قُرئ قبل النداء، وتسبق كتابةَ
-/// الخارجي.
+/// ولكلٍّ يُفحص اتساق `E1`..`E5` فيما بينها، لا وجودُ الإشارة وحده: إشارةٌ
+/// بحقول متناقضة أسوأ من غيابها.
 ///
 /// # وحدّ الادعاء
 ///
-/// رُصدت **البنية** بأدلتها على معاملة الحادثة. ولم يُثبَت هنا أن هذه السلسلة
-/// بعينها هي آلية فقدان الأموال — ذلك تحليلٌ آخر لم يُجرَ.
+/// رُصدت **البنية** بأدلتها على معاملات حوادث منشورة. ولم يُثبَت هنا أن
+/// السلسلة المُبلَّغة في كلٍّ هي آلية فقدان الأموال — ذلك تحليلٌ آخر لم يُجرَ.
 #[test]
-fn visor_finance_yields_a_candidate_with_complete_evidence() {
-    let t = timeline_of(VISOR);
-    let scan = scan_reentry(&index_frames(&t));
-    assert_eq!(scan.pairs.len(), 2, "زوجان: الخزنة وعقد المهاجم");
-    assert_eq!(scan.undecidable, 0);
+fn five_documented_incidents_yield_candidates_with_coherent_evidence() {
+    for (name, pairs, before, after) in DETECTED {
+        let t = timeline_of(name);
+        let scan = scan_reentry(&index_frames(&t));
+        assert_eq!(scan.pairs.len(), pairs, "{name}: أزواج");
+        assert_eq!(scan.undecidable, 0, "{name}: الذاكرة مفعّلة");
+        assert_eq!(
+            ReentrancyClassic.chain_count_unrestricted(&t),
+            before,
+            "{name}: سلاسل قبل التقييد"
+        );
+        assert_eq!(
+            ReentrancyClassic.chain_count_within_pairs(&t),
+            after,
+            "{name}: وبعده"
+        );
 
+        let Outcome::PatternCandidate(f) = ReentrancyClassic.run(&t) else {
+            panic!("{name}: متوقَّع إشارة، وُجد {:?}", ReentrancyClassic.run(&t))
+        };
+
+        assert_eq!(f.e1.from, f.e2.addr, "{name}: النداء من صاحب التخزين");
+        assert_ne!(f.e1.to, f.e1.from, "{name}: وخارجي");
+        assert_eq!((f.e2.addr, f.e2.slot), (f.e3.addr, f.e3.slot), "{name}");
+        assert_eq!(f.e3.old, Some(f.e2.value), "{name}: الكتابة على ما قُرئ");
+        assert_ne!(f.e3.new, f.e2.value, "{name}: والحالة تغيّرت");
+        assert_eq!(f.e5.frame, f.e4.inner, "{name}: القراءة داخل `F_inner`");
+        assert_eq!(f.e5.stale_value, f.e2.value, "{name}: وهي القيمة القديمة");
+        assert!(
+            f.e2.seq < f.e1.seq && f.e1.seq < f.e5.seq && f.e5.seq < f.e3.seq,
+            "{name}: `R4 → R3 → R6 → R5`"
+        );
+    }
+}
+
+/// `9201` — أول حادثة مرصودة. البنية بالتفصيل.
+///
+/// ```text
+/// F_outer  0x10c509aa…  sel 0x2e88fb97      خزنة Visor
+///   ├─ 0xc9f27a50…  sel 0x2e2d2984          عقد المهاجم
+///   └─── F_inner  0x10c509aa…  sel 0x2e88fb97
+/// ```
+#[test]
+fn visor_finance_reads_stale_state_of_its_own_vault() {
+    let t = timeline_of("9201-visor-finance");
     let Outcome::PatternCandidate(f) = ReentrancyClassic.run(&t) else {
-        panic!("متوقَّع إشارة، وُجد {:?}", ReentrancyClassic.run(&t))
+        panic!("متوقَّع إشارة")
     };
-
     let vault: Address = "0x10c509aa9ab291c76c45414e7cdbd375e1d5ace8"
         .parse()
         .unwrap();
     assert_eq!(f.e2.addr, vault, "السلسلة على تخزين الخزنة");
     assert_eq!(f.e1.from, vault, "والنداء صادر منها");
-    assert_ne!(f.e1.to, vault, "إلى عقدٍ خارجي");
-
-    // القراءة القديمة داخل `F_inner`، وتساوي ما قُرئ قبل النداء.
-    assert_eq!(f.e5.frame, f.e4.inner);
-    assert_eq!(f.e5.stale_value, f.e2.value);
-    assert_eq!(f.e3.old, Some(f.e2.value), "الكتابة على الحالة القديمة");
-    assert_ne!(f.e3.new, f.e2.value, "والحالة تغيّرت");
-
-    // والترتيب `R4 → R3 → R6 → R5`.
-    assert!(f.e2.seq < f.e1.seq);
-    assert!(f.e1.seq < f.e5.seq);
-    assert!(f.e5.seq < f.e3.seq);
+    let slot_two: evmx_core::B256 =
+        "0x0000000000000000000000000000000000000000000000000000000000000002"
+            .parse()
+            .unwrap();
+    assert_eq!(f.e2.slot, slot_two);
 }
 
-/// وثلاث حوادث أخرى: سلاسل موجودة، **ولا زوج `Same`**.
-const NO_PAIR: [&str; 3] = ["9202-nft-trader", "9203-jaypeggers", "9204-curve"];
+/// الحوادث التي **لا** تحوي زوجًا بنفس المُحدِّد — وعددُ الأزواج المتقاطعة
+/// فيها، مقيسًا.
+const CROSS_FUNCTION: [(&str, usize); 7] = [
+    ("9202-nft-trader", 1),
+    ("9203-jaypeggers", 13),
+    ("9204-curve", 8),
+    ("9206-lendf-me", 8),
+    ("9207-dfx-finance", 1),
+    ("9209-rugged-art", 3),
+    ("9210-peapods", 7),
+];
 
-/// **لا زوج ⇒ `R1`/`R2`/`R6` غير مُقيَّمة ⇒ تعذُّر.**
+/// **سبع حوادث خارج نطاق `classic` — لا إخفاقات فيه.**
 ///
-/// وليس هذا إخفاقًا مُثبَتًا: قد لا تكون هذه الحوادث من نمط `R1`..`R6` أصلًا
-/// (إعادة دخول عبر دوال مختلفة · عبر عقود مختلفة · read-only). ولم تُصنَّف
-/// بعد، فلا تُعَدّ `false negative`.
+/// في كلٍّ منها يُعاد دخول **نفس العنوان بنفس الشفرة**، لكن **بمُحدِّد آخر**.
+/// و`R1`/`R2` يشترطان الهوية الثلاثية كاملة، فلا زوج — وهذا هو التعريف يعمل،
+/// لا يفشل.
+///
+/// وأوضحها `9206-lendf-me`: `0x0eee3e38…` يُعاد دخوله بـ`0xf2b9fdb8` ثم
+/// `0x7dc0d1d0` — إعادة الدخول المتقاطعة الكلاسيكية عبر خُطّاف `ERC-777`.
+///
+/// # ولذلك لا تُعَدّ `false negative`
+///
+/// `false negative` تعني: الحالة داخل نطاق الشرط وسقطت. وهذه **خارجه بنصّه**.
+/// وتغطيتها تحتاج detector آخر — `cross-function` — لا تخفيفًا لـ`R1`.
 #[test]
-fn three_incidents_have_chains_but_no_reentry_pair() {
-    for name in NO_PAIR {
+fn seven_incidents_are_cross_function_reentrancy_not_classic() {
+    for (name, expected) in CROSS_FUNCTION {
         let t = timeline_of(name);
-        let scan = scan_reentry(&index_frames(&t));
-        assert!(scan.pairs.is_empty(), "{name}: لا زوج");
+        let frames = index_frames(&t);
+        let scan = scan_reentry(&frames);
+
+        assert!(scan.pairs.is_empty(), "{name}: لا زوج بنفس المُحدِّد");
         assert_eq!(scan.undecidable, 0, "{name}: ولا شيء متعذّر الحسم");
+
+        // أطر متداخلة بنفس العنوان والشفرة، ومُحدِّدها مختلف.
+        let cross = frames
+            .iter()
+            .enumerate()
+            .flat_map(|(oi, o)| {
+                frames.iter().enumerate().filter(move |(ii, i)| {
+                    oi != *ii
+                        && i.ancestors.contains(&o.id)
+                        && o.identity.address == i.identity.address
+                        && o.identity.code == i.identity.code
+                        && o.identity.selector != i.identity.selector
+                })
+            })
+            .count();
+        assert_eq!(cross, expected, "{name}: أزواج متقاطعة الدوال");
         assert!(
             ReentrancyClassic.chain_count_unrestricted(&t) > 0,
-            "{name}: سلاسل موجودة"
-        );
-        assert!(
-            matches!(ReentrancyClassic.run(&t), Outcome::Inconclusive { .. }),
-            "{name}"
+            "{name}: وسلاسل `R4→R3→R5` موجودة"
         );
     }
 }
 
 /// **`B5-D1` — عيبٌ مُثبَت في تسمية السبب.**
 ///
-/// الأدلة الأربعة كلها بذاكرة مفعّلة: **صفر `Unavailable`**. ومع ذلك تخرج
-/// الثلاثةُ بـ`SelectorUnavailable`.
+/// السبعُ كلها تخرج بـ`Inconclusive { SelectorUnavailable }`، و**المُحدِّد
+/// متاح في كل نداء فيها**: صفر `Unavailable`.
 ///
 /// والسبب الحقيقي أن `scan.pairs` فارغة و`undecidable = 0` — أي أن
-/// المُحدِّدات كانت **حاسمة** وحسمت بـ`Different`.
+/// المُحدِّدات كانت **حاسمة**، وحسمت بـ`Different`.
 ///
-/// فالحكم (`Inconclusive`) صحيح، و**اسم السبب كاذب على هذه الأدلة**.
+/// فالحكم (`Inconclusive`) صحيح، و**اسم السبب كاذب على هذه الأدلة**. واسمُ
+/// السبب جملةٌ عن الدليل، وهذه الجملة غير صادقة.
 ///
-/// ويُثبَّت هنا كي لا يُنسى ولا يُقرأ الأخضرُ إقرارًا به. و`core-v1` مقفل،
-/// فالإصلاح — فصلُ «لا مُحدِّد» عن «لا زوج» — قرارٌ لم يُتَّخذ بعد.
+/// ويُثبَّت هنا كي لا يُقرأ الأخضرُ إقرارًا به. و`core-v1` مقفل، فالإصلاح —
+/// فصلُ «لا مُحدِّد» عن «لا زوج» — قرارٌ لم يُتَّخذ بعد (`docs/20 §4`).
 #[test]
 fn b5_d1_the_inconclusive_reason_misnames_the_evidence() {
-    for name in NO_PAIR {
+    for (name, _) in CROSS_FUNCTION {
         let t = timeline_of(name);
-
         let unavailable = t
             .events
             .iter()
@@ -142,7 +211,6 @@ fn b5_d1_the_inconclusive_reason_misnames_the_evidence() {
             .count();
         assert_eq!(unavailable, 0, "{name}: المُحدِّد متاح في كل نداء");
 
-        // والمخرَج مع ذلك يسمّي المُحدِّد سببًا.
         assert!(
             matches!(
                 ReentrancyClassic.run(&t),
