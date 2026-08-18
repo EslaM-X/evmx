@@ -513,3 +513,165 @@ fn the_window_holds_foreign_calls_that_r3_declines_to_count() {
         "المختار أول نداء صدر عن صاحب التخزين بعد القراءة"
     );
 }
+
+// ═════════════════════════ `R4` — القراءة التي تُبنى عليها الكتابة
+
+/// أول كتابة يختارها شرط `R4` المركّب — **ولو حُذف أحد شقّيه**.
+///
+/// | الشرط | الكتابة المختارة |
+/// |---|---|
+/// | العنوان **و** الـslot (القائم) | `196` |
+/// | العنوان وحده | `192` |
+/// | الـslot وحده | `88` |
+/// | لا هذا ولا ذاك | `9` |
+///
+/// أربع قيم متمايزة. فكلا شقّي الربط **حامل**، وإسقاط أيٍّ منهما يختار حدثًا
+/// آخر فعلًا — لا يوسّع مجموعةً نظريًا فحسب.
+const WRITE_BOTH: usize = 196;
+const WRITE_ADDR_ONLY: usize = 192;
+const WRITE_SLOT_ONLY: usize = 88;
+const WRITE_NEITHER: usize = 9;
+
+/// قراءات على **العنوان نفسه بـslot آخر** تسبق النداء: `#1`·`#4`·`#5`.
+const READS_SAME_ADDR_OTHER_SLOT_BEFORE_CALL: usize = 3;
+
+/// و`SLOAD` على هذا العنوان: عشرة، منها أربعة على الـslot المعني.
+const SLOADS_ON_ADDR: usize = 10;
+const SLOADS_ON_ADDR_AND_SLOT: usize = 4;
+
+/// **`R4` قراءةٌ لِما ستكتبه السلسلة — لا مجرد قراءة سابقة.**
+///
+/// `03 §6` يربط الطرفين بـ`(العنوان, الـslot)` معًا، ويضع القراءة **قبل**
+/// النداء. والعدّ لا يمسّ شيئًا من ذلك.
+///
+/// وأدقّ ما يثبته هذا: **سابق الكتابة عين ما قُرئ**. أي أن الكتابة عند `#196`
+/// تُبنى على قيمةٍ قُرئت عند `#3` — **قبل** النداء الخارجي عند `#6`. وهذه هي
+/// بعينها الخاصية التي تجعل النمط خطِرًا حين لا يوجد حارس: القرار مُتَّخذ على
+/// حالة سابقة للنداء.
+#[test]
+fn r4_reads_the_very_value_the_write_is_based_on() {
+    let (t, c) = surviving_chain();
+
+    assert!(c.read < c.call, "`R4` تسبق `R3`");
+
+    let AccessKind::SLoad { addr, slot, value } = &t.events[c.read].kind else {
+        panic!("الموضع {} ليس قراءة: {:?}", c.read, t.events[c.read].kind)
+    };
+    assert_eq!((*addr, *slot), (c.addr, c.slot), "القراءة على هدف السلسلة");
+
+    let AccessKind::SStore {
+        addr: waddr,
+        slot: wslot,
+        old,
+        ..
+    } = &t.events[c.write].kind
+    else {
+        panic!(
+            "الموضع {} ليست كتابة: {:?}",
+            c.write, t.events[c.write].kind
+        )
+    };
+    assert_eq!(
+        (*waddr, *wslot),
+        (c.addr, c.slot),
+        "الكتابة على **نفس** ما قُرئ — هذا هو الربط"
+    );
+
+    assert_eq!(
+        Some(*value),
+        *old,
+        "سابق الكتابة عين ما قُرئ: لا كتابة تخلّلت الـslot بين الطرفين، \
+         فالكتابة مبنية على حالة ما قبل النداء"
+    );
+}
+
+/// **والضبط: كلا شقّي الربط يختار حدثًا مختلفًا.**
+///
+/// اختبارٌ يقول «الكتابة على نفس العنوان والـslot» يمرّ بلا معنى لو لم توجد
+/// في الدليل كتاباتٌ **تكسر** أحد الشرطين. وهنا توجد: إسقاط شرط الـslot
+/// يقدّم الكتابة إلى `#192`، وإسقاط شرط العنوان إلى `#88`.
+///
+/// والحساب هنا **يُقاس على مخرَج المنفِّذ نفسه** أولًا — `first(both) == c.write`
+/// — ثم يُستعمل لإظهار الفرق. فليس بديلًا عن الشفرة بل مقارنٌ بها.
+#[test]
+fn each_half_of_the_r4_binding_selects_a_different_write() {
+    let (t, c) = surviving_chain();
+
+    let first_after = |keep_addr: bool, keep_slot: bool| {
+        t.events
+            .iter()
+            .enumerate()
+            .skip(c.read + 1)
+            .find_map(|(i, e)| match &e.kind {
+                AccessKind::SStore { addr, slot, .. }
+                    if (!keep_addr || *addr == c.addr) && (!keep_slot || *slot == c.slot) =>
+                {
+                    Some(i)
+                }
+                _ => None,
+            })
+    };
+
+    // أولًا: المقياس يوافق ما بناه المنفِّذ.
+    assert_eq!(
+        first_after(true, true),
+        Some(c.write),
+        "الشرط المركّب يعطي كتابة السلسلة نفسها"
+    );
+    assert_eq!(first_after(true, true), Some(WRITE_BOTH));
+
+    // ثم: إسقاط أيٍّ من الشقّين يختار غيرها.
+    assert_eq!(
+        first_after(true, false),
+        Some(WRITE_ADDR_ONLY),
+        "بلا شرط الـslot تُختار كتابة أبكر على العنوان نفسه"
+    );
+    assert_eq!(
+        first_after(false, true),
+        Some(WRITE_SLOT_ONLY),
+        "وبلا شرط العنوان تُختار كتابة على عقد آخر"
+    );
+    assert_eq!(first_after(false, false), Some(WRITE_NEITHER), "وبلا الاثنين");
+
+    assert!(
+        [WRITE_ADDR_ONLY, WRITE_SLOT_ONLY, WRITE_NEITHER]
+            .iter()
+            .all(|w| *w != WRITE_BOTH),
+        "الأربعة متمايزة — وإلا لما أثبت الاختبار شيئًا"
+    );
+}
+
+/// **و«قراءة قبل النداء على هذا العنوان» لا تكفي.**
+///
+/// ثلاث قراءات على العنوان نفسه بـslots أخرى تسبق النداء (`#1`·`#4`·`#5`).
+/// فلو اكتفى `R4` بالعنوان لبدأت منها سلاسل لا صلة لها بما كُتب.
+#[test]
+fn reads_on_the_same_address_but_other_slots_precede_the_call() {
+    let (t, c) = surviving_chain();
+
+    let mut same_addr = 0usize;
+    let mut same_addr_and_slot = 0usize;
+    let mut other_slot_before_call = 0usize;
+
+    for (i, e) in t.events.iter().enumerate() {
+        let AccessKind::SLoad { addr, slot, .. } = &e.kind else {
+            continue;
+        };
+        if *addr != c.addr {
+            continue;
+        }
+        same_addr += 1;
+        if *slot == c.slot {
+            same_addr_and_slot += 1;
+        } else if i < c.call {
+            other_slot_before_call += 1;
+        }
+    }
+
+    assert_eq!(same_addr, SLOADS_ON_ADDR);
+    assert_eq!(same_addr_and_slot, SLOADS_ON_ADDR_AND_SLOT);
+    assert_eq!(
+        other_slot_before_call, READS_SAME_ADDR_OTHER_SLOT_BEFORE_CALL,
+        "قراءات تسبق النداء على العنوان نفسه بـslot آخر — يرفضها `R4`"
+    );
+}
