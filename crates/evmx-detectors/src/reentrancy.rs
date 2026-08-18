@@ -44,7 +44,7 @@ impl Detector for ReentrancyClassic {
         // `R1`+`R2` يعيّنان الإطارين. ووجودهما **يقيّد نطاق البحث** عن
         // السلسلة، ولا يحسم المخرَج: غيابهما يترك المسار القائم كما هو،
         // فلا حكم سابق يتغيّر لمجرد دخول هذه الطبقة.
-        let (frames, scoped) = scoped_chains(timeline);
+        let (frames, scan, scoped) = scoped_chains(timeline);
         if scoped.is_empty() {
             return Outcome::NoFinding {
                 reason: NoFindingReason::NoReadCallWriteStructure,
@@ -98,10 +98,21 @@ impl Detector for ReentrancyClassic {
 
         // سلسلة واحدة لم يسقط أمامها نفيٌ صريح ولا زوج لها تكفي لمنع ادعاء
         // النفي: `R1`·`R2`·`R6` غير مُقيَّمة عليها.
+        //
+        // **والسبب يُسمّى بالدليل لا بالافتراض** (`B5-D1`): زوجٌ تعذّر حسمه
+        // يعني مُحدِّدًا غائبًا؛ وصفرُ تعذّرٍ يعني أن المُحدِّدات كانت حاسمة
+        // ولم تتطابق. والجملتان مختلفتان عن الدليل.
         if unevaluated > 0 {
             return Outcome::Inconclusive {
-                reason: InconclusiveReason::SelectorUnavailable {
-                    surviving_chains: unevaluated,
+                reason: if scan.undecidable > 0 {
+                    InconclusiveReason::SelectorUnavailable {
+                        surviving_chains: unevaluated,
+                        undecidable_pairs: scan.undecidable,
+                    }
+                } else {
+                    InconclusiveReason::NoReentryPair {
+                        surviving_chains: unevaluated,
+                    }
                 },
             };
         }
@@ -351,7 +362,7 @@ fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
 /// اختبارًا واحدًا، لأن العدّاد يحسبه بنسخته الخاصة. فالحارس كان يحرس
 /// دالةً مساعدة لا الوصل.
 fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
-    scoped_chains(t).1.into_iter().map(|s| s.chain).collect()
+    scoped_chains(t).2.into_iter().map(|s| s.chain).collect()
 }
 
 /// السلاسل المعتبَرة، **ومع كلٍّ إطارها الداخلي** إن غطّاها زوج.
@@ -359,7 +370,7 @@ fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
 /// وهذا هو المصدر الوحيد: يستعمله [`Detector::run`] والعدّادات المكشوفة
 /// للاختبار. و`None` تعني «لا زوج أصلًا» — أي أن `R1`/`R2`/`R6` غير مُقيَّمة،
 /// لا أنها سقطت.
-fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, Vec<Scoped>) {
+fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, ReentryScan, Vec<Scoped>) {
     let frames = index_frames(t);
     let scan = scan_reentry(&frames);
 
@@ -376,7 +387,7 @@ fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, Vec<Scoped>) {
             });
         }
     }
-    (frames, out)
+    (frames, scan, out)
 }
 
 /// سلسلة معتبَرة، ومعها زوج `(F_outer, F_inner)` **إن** غطّاها.
@@ -415,7 +426,7 @@ impl ReentrancyClassic {
         &self,
         t: &AccessTimeline,
     ) -> Vec<(ChainFacts, Option<StaleReadOutcome>)> {
-        let (frames, scoped) = scoped_chains(t);
+        let (frames, _, scoped) = scoped_chains(t);
         scoped
             .iter()
             .map(|Scoped { chain, pair }| {

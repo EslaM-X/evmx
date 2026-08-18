@@ -179,21 +179,19 @@ fn seven_incidents_are_cross_function_reentrancy_not_classic() {
     }
 }
 
-/// **`B5-D1` — عيبٌ مُثبَت في تسمية السبب.**
+/// **`B5-D1` — مُصحَّح: السبب يُسمّى بالدليل.**
 ///
-/// السبعُ كلها تخرج بـ`Inconclusive { SelectorUnavailable }`، و**المُحدِّد
-/// متاح في كل نداء فيها**: صفر `Unavailable`.
+/// السبعُ كلها كانت تخرج بـ`Inconclusive { SelectorUnavailable }`،
+/// و**المُحدِّد متاح في كل نداء فيها**: صفر `Unavailable`.
 ///
 /// والسبب الحقيقي أن `scan.pairs` فارغة و`undecidable = 0` — أي أن
-/// المُحدِّدات كانت **حاسمة**، وحسمت بـ`Different`.
+/// المُحدِّدات كانت **حاسمة** وحسمت بـ`Different`. فالحكم صحيح، والسببُ
+/// المسمّى كان كاذبًا على هذه الأدلة.
 ///
-/// فالحكم (`Inconclusive`) صحيح، و**اسم السبب كاذب على هذه الأدلة**. واسمُ
-/// السبب جملةٌ عن الدليل، وهذه الجملة غير صادقة.
-///
-/// ويُثبَّت هنا كي لا يُقرأ الأخضرُ إقرارًا به. و`core-v1` مقفل، فالإصلاح —
-/// فصلُ «لا مُحدِّد» عن «لا زوج» — قرارٌ لم يُتَّخذ بعد (`docs/20 §4`).
+/// وهذا الاختبار يحرس التصحيح على **دليل حقيقي**: `NoReentryPair`، وصفرُ
+/// `Unavailable` سندًا لها.
 #[test]
-fn b5_d1_the_inconclusive_reason_misnames_the_evidence() {
+fn b5_d1_the_reason_names_what_was_actually_missing() {
     for (name, _) in CROSS_FUNCTION {
         let t = timeline_of(name);
         let unavailable = t
@@ -211,14 +209,42 @@ fn b5_d1_the_inconclusive_reason_misnames_the_evidence() {
             .count();
         assert_eq!(unavailable, 0, "{name}: المُحدِّد متاح في كل نداء");
 
-        assert!(
-            matches!(
-                ReentrancyClassic.run(&t),
-                Outcome::Inconclusive {
-                    reason: InconclusiveReason::SelectorUnavailable { .. }
-                }
-            ),
-            "{name}: العيب `B5-D1` قائم — راجع `docs/20 §4`"
-        );
+        match ReentrancyClassic.run(&t) {
+            Outcome::Inconclusive {
+                reason: InconclusiveReason::NoReentryPair { surviving_chains },
+            } => assert!(surviving_chains > 0, "{name}"),
+            other => panic!("{name}: متوقَّع `NoReentryPair`، وُجد {other:?}"),
+        }
     }
+}
+
+/// **والضبط: `SelectorUnavailable` لا يزال مبلوغًا حيث يصدق.**
+///
+/// `0003` بلا ذاكرة فيه **عشرة أزواج** تطابقت عنوانًا وشفرةً وتعذّر حسمها
+/// لغياب المُحدِّد. فلو استُبدل السببان استبدالًا أعمى لَما بقي لهذا الاسم
+/// مورد — وصار الإصلاح حذفًا لا تمييزًا.
+///
+/// ولا يبلغ `0003` هذا الفرع في `run` (لا سلاسل فيه)، فيُفحص الشرط عند مصدره.
+#[test]
+fn the_selector_reason_still_has_a_real_source() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/tx/0003-large-trace/sources/S6.raw.gz");
+    let mut raw = String::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(dir).unwrap())
+        .read_to_string(&mut raw)
+        .unwrap();
+    let s1: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/tx/0003-large-trace/sources/S1.raw"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let root: Address = s1["to"].as_str().unwrap().parse().unwrap();
+    let t = timeline_from_struct_logs(&raw, root, STEP_LIMIT).unwrap();
+
+    let scan = scan_reentry(&index_frames(&t));
+    assert_eq!(scan.undecidable, 10, "عشرة أزواج تعذّر حسمها لغياب المُحدِّد");
+    assert!(scan.pairs.is_empty());
 }

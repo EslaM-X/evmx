@@ -77,11 +77,20 @@ fn run(name: &str) -> Outcome {
 /// `R1`·`R2`·`R6` لم تُقيَّم — و**ليس** `NO_FINDING` — لأن ذلك نفيٌ بلا سند.
 ///
 /// هو `INCONCLUSIVE`. وهذا بالضبط ما بُني له `D-42` و`F-b`.
+///
+/// # والسبب `NoReentryPair` لا `SelectorUnavailable`
+///
+/// `S6` بلا ذاكرة، فكل مُحدِّداته `Unavailable`. **ومع ذلك ليس المُحدِّد سببَ
+/// التعذّر هنا**: `0002` لا يحوي إطارين متداخلين بنفس `(العنوان, الشفرة)`
+/// أصلًا (`zero_nested_pairs_in_0002_and_none_are_undecidable`)، فلا زوج
+/// **ولو كانت المُحدِّدات كلها معلومة**.
+///
+/// وهذا هو `B5-D1` مصحَّحًا: السبب يُسمّى بما مُنع فعلًا، لا بما هو غائب.
 #[test]
-fn structural_pattern_without_selector_is_inconclusive_not_a_negative() {
+fn structural_pattern_without_a_pair_is_inconclusive_not_a_negative() {
     match run("0002-nested-defi") {
         Outcome::Inconclusive {
-            reason: InconclusiveReason::SelectorUnavailable { surviving_chains },
+            reason: InconclusiveReason::NoReentryPair { surviving_chains },
         } => {
             assert!(
                 surviving_chains > 0,
@@ -215,7 +224,7 @@ fn guard_pattern_is_a_supported_negative() {
 fn the_same_structure_without_any_negation_is_inconclusive() {
     match run_synthetic(&synthetic("CALL", false, false)) {
         Outcome::Inconclusive {
-            reason: InconclusiveReason::SelectorUnavailable { surviving_chains },
+            reason: InconclusiveReason::NoReentryPair { surviving_chains },
         } => assert_eq!(surviving_chains, 1),
         other => panic!("متوقَّع Inconclusive، وُجد {other:?}"),
     }
@@ -381,7 +390,7 @@ fn the_restriction_narrows_the_search_without_emptying_it() {
 ///
 /// # وهذا الحكم **تغيّر عمدًا**
 ///
-/// كان `INCONCLUSIVE { SelectorUnavailable { surviving_chains: 1 } }` — أي
+/// كان `INCONCLUSIVE` بسلسلة ناجية واحدة — أي
 /// «الدليل لا يكفي». وصار نفيًا مسنودًا، لأن الدليل **صار يكفي**: مدى
 /// `F_inner` محدود، وأحداثه مقروءة، والقيمة السابقة معروفة.
 ///
@@ -990,7 +999,7 @@ fn r6_is_absent_in_9103_because_the_inner_frame_never_read_the_target() {
 /// **و`R6` لا يُقيَّم حيث لا زوج** — فلا يمسّ حكمًا قائمًا.
 ///
 /// `0002` بلا `selector` فبلا زوج. فكل سلسلة معتبَرة تعود بـ`None`، والحكم
-/// يبقى `INCONCLUSIVE { SelectorUnavailable }` كما كان قبل `R6`.
+/// يبقى `INCONCLUSIVE` كما كان قبل `R6` — وسببه `NoReentryPair`: لا زوج.
 #[test]
 fn r6_is_not_evaluated_where_no_pair_exists() {
     let t = timeline("0002-nested-defi");
@@ -1004,7 +1013,7 @@ fn r6_is_not_evaluated_where_no_pair_exists() {
     assert!(matches!(
         ReentrancyClassic.run(&t),
         Outcome::Inconclusive {
-            reason: InconclusiveReason::SelectorUnavailable { .. }
+            reason: InconclusiveReason::NoReentryPair { .. }
         }
     ));
 }
@@ -1411,4 +1420,67 @@ fn the_selector_narrows_eleven_proxy_pairs_to_one() {
             reason: NoFindingReason::NoReadCallWriteStructure
         }
     ));
+}
+
+/// نداء بـ`argsLength = 4` **وبلا حقل `memory`** ⇒ المُحدِّد موجود ولا نراه
+/// ⇒ [`SelectorEvidence::Unavailable`].
+fn call_step_opaque(pc: usize, depth: u32, callee: &str) -> String {
+    // المكدس من الأسفل: argsLength=4, argsOffset, value, to, gas
+    step(
+        pc,
+        "CALL",
+        depth,
+        &["0x4", "0x0", "0x0", callee, "0xffff"],
+        "",
+    )
+}
+
+/// نفس بنية إعادة الدخول، **ومُحدِّداتها غير مقروءة**.
+///
+/// فيتطابق الإطاران عنوانًا وشفرةً، ويتعذّر حسم الهوية ⇒ `Undecidable`.
+fn synthetic_opaque_selector() -> String {
+    wrap(vec![
+        call_step_opaque(0, 1, X),
+        sload_step(1, 2),
+        call_step_opaque(2, 2, Y),
+        call_step_opaque(3, 3, X),
+        sload_step(4, 4),
+        step(5, "STOP", 4, &[], ""),
+        step(6, "SSTORE", 2, &["0x2", ZERO], ""),
+        step(7, "STOP", 2, &[], ""),
+    ])
+}
+
+/// **و`SelectorUnavailable` مبلوغٌ فعلًا — لا فرعًا ميتًا.**
+///
+/// بعد تصحيح `B5-D1` صار السببان يُفرَّقان بـ`scan.undecidable`. ولا دليل
+/// حقيقي عندنا يجمع **سلاسل** و**تعذُّرَ حسم** معًا: `0002` سلاسلُه بلا زوج
+/// مرشَّح، و`0003` أزواجُه المتعذّرة بلا سلاسل.
+///
+/// فلولا هذا الدليل المُصنَّع لبقي الفرع بلا مورد — وصار الإصلاح حذفًا
+/// لأحد الاسمين لا تمييزًا بينهما.
+///
+/// وهنا: الهوية تتطابق عنوانًا وشفرةً، والمُحدِّد **غير مقروء**، فيتعذّر
+/// الحسم — وهذا بالضبط ما يصفه الاسم.
+#[test]
+fn the_selector_reason_is_reachable_when_the_selector_is_truly_missing() {
+    let t = timeline_from_struct_logs(&synthetic_opaque_selector(), root(), STEP_LIMIT).unwrap();
+
+    let scan = scan_reentry(&index_frames(&t));
+    assert!(scan.pairs.is_empty(), "لا زوج محسوم");
+    assert_eq!(scan.undecidable, 1, "وزوجٌ واحد تعذّر حسمه");
+
+    match ReentrancyClassic.run(&t) {
+        Outcome::Inconclusive {
+            reason:
+                InconclusiveReason::SelectorUnavailable {
+                    surviving_chains,
+                    undecidable_pairs,
+                },
+        } => {
+            assert_eq!(surviving_chains, 1);
+            assert_eq!(undecidable_pairs, 1, "العدد سندُ التسمية");
+        }
+        other => panic!("متوقَّع `SelectorUnavailable`، وُجد {other:?}"),
+    }
 }
