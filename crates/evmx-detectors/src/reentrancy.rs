@@ -41,93 +41,137 @@ impl Detector for ReentrancyClassic {
     }
 
     fn run(&self, timeline: &AccessTimeline) -> Outcome {
-        // `R1`+`R2` يعيّنان الإطارين. ووجودهما **يقيّد نطاق البحث** عن
-        // السلسلة، ولا يحسم المخرَج: غيابهما يترك المسار القائم كما هو،
-        // فلا حكم سابق يتغيّر لمجرد دخول هذه الطبقة.
-        let (frames, scan, scoped) = scoped_chains(timeline);
-        if scoped.is_empty() {
-            return Outcome::NoFinding {
-                reason: NoFindingReason::NoReadCallWriteStructure,
-            };
+        evaluate(timeline, PairingRule::SameIdentity, self.id())
+    }
+}
+
+/// إعادة الدخول **عبر دالة أخرى**: نفس `(العنوان, الشفرة)`، مُحدِّد مختلف.
+///
+/// # لماذا detector مستقل لا توسيعٌ لـ`classic`
+///
+/// توسيعُ `R1` ليقبل مُحدِّدًا مختلفًا يغيّر معنى `classic` نفسه، ويُدخل
+/// أزواجًا لم يُقصَد بها. والفصل يُبقي كلَّ حدٍّ مقروءًا وحده.
+///
+/// # والصنف مقيس لا مفترَض
+///
+/// `B-5`: سبعٌ من اثنتي عشرة حادثة موثَّقة تقع هنا — منها `Lendf.Me`
+/// (`0xf2b9fdb8` ⟶ `0x7dc0d1d0`)، إعادة الدخول المتقاطعة الكلاسيكية عبر
+/// خُطّاف `ERC-777` (`docs/20 §4`).
+///
+/// # وما يشاركه مع `classic`
+///
+/// `R3`..`R6` و`E1`..`E5` **بلا تغيير حرف**. الفرق في `R1`/`R2` وحدهما،
+/// ويُمرَّر [`PairingRule`] معاملًا.
+pub struct ReentrancyCrossFunction;
+
+impl Detector for ReentrancyCrossFunction {
+    fn id(&self) -> &'static str {
+        "reentrancy.cross_function"
+    }
+
+    fn run(&self, timeline: &AccessTimeline) -> Outcome {
+        evaluate(timeline, PairingRule::CrossFunction, self.id())
+    }
+}
+
+/// المسار المشترك: تقييدُ النطاق ثم `R3`..`R6` ثم `E1`..`E5`.
+///
+/// **مصدرٌ واحد للحُكمين.** ولو نُسخ لـdetector ثانٍ لتباعدت النسختان بصمت.
+fn evaluate(timeline: &AccessTimeline, rule: PairingRule, detector: &'static str) -> Outcome {
+    // `R1`+`R2` يعيّنان الإطارين. ووجودهما **يقيّد نطاق البحث** عن
+    // السلسلة، ولا يحسم المخرَج: غيابهما يترك المسار القائم كما هو،
+    // فلا حكم سابق يتغيّر لمجرد دخول هذه الطبقة.
+    let (frames, scan, scoped) = scoped_chains(timeline, rule);
+    if scoped.is_empty() {
+        return Outcome::NoFinding {
+            reason: NoFindingReason::NoReadCallWriteStructure,
+        };
+    }
+
+    let mut negated: Vec<NoFindingReason> = Vec::new();
+    let mut undetermined: Vec<InconclusiveReason> = Vec::new();
+    let mut finding: Option<Finding> = None;
+    // سلاسل صمدت **ولا زوج لها** — `R1`/`R2`/`R6` غير مُقيَّمة عليها.
+    let mut unevaluated = 0usize;
+
+    for Scoped { chain, pair } in &scoped {
+        if let Some(reason) = negate(timeline, chain) {
+            negated.push(reason);
+            continue;
         }
-
-        let mut negated: Vec<NoFindingReason> = Vec::new();
-        let mut undetermined: Vec<InconclusiveReason> = Vec::new();
-        let mut finding: Option<Finding> = None;
-        // سلاسل صمدت **ولا زوج لها** — `R1`/`R2`/`R6` غير مُقيَّمة عليها.
-        let mut unevaluated = 0usize;
-
-        for Scoped { chain, pair } in &scoped {
-            if let Some(reason) = negate(timeline, chain) {
-                negated.push(reason);
-                continue;
+        let Some((oi, ii)) = pair else {
+            unevaluated += 1;
+            continue;
+        };
+        let (outer_frame, inner_frame) = (&frames[*oi], &frames[*ii]);
+        match evaluate_r6(timeline, chain, inner_frame) {
+            // الشروط الستة كلها. و`E1`..`E5` كلها مقروءة من الأثر.
+            StaleReadOutcome::Found { at, value } => {
+                finding.get_or_insert_with(|| {
+                    build_finding(
+                        detector,
+                        timeline,
+                        chain,
+                        outer_frame,
+                        inner_frame,
+                        at,
+                        value,
+                    )
+                });
             }
-            let Some((oi, ii)) = pair else {
-                unevaluated += 1;
-                continue;
-            };
-            let (outer_frame, inner_frame) = (&frames[*oi], &frames[*ii]);
-            match evaluate_r6(timeline, chain, inner_frame) {
-                // الشروط الستة كلها. و`E1`..`E5` كلها مقروءة من الأثر.
-                StaleReadOutcome::Found { at, value } => {
-                    finding.get_or_insert_with(|| {
-                        build_finding(timeline, chain, outer_frame, inner_frame, at, value)
-                    });
-                }
-                StaleReadOutcome::Absent(detail, _) => {
-                    negated.push(NoFindingReason::NoStaleReadInInner {
-                        inner: inner_frame.id,
-                        detail,
-                    });
-                }
-                StaleReadOutcome::Undetermined(detail) => {
-                    undetermined.push(InconclusiveReason::StaleReadUndetermined {
-                        inner: inner_frame.id,
-                        detail,
-                    });
-                }
+            StaleReadOutcome::Absent(detail, _) => {
+                negated.push(NoFindingReason::NoStaleReadInInner {
+                    inner: inner_frame.id,
+                    detail,
+                });
+            }
+            StaleReadOutcome::Undetermined(detail) => {
+                undetermined.push(InconclusiveReason::StaleReadUndetermined {
+                    inner: inner_frame.id,
+                    detail,
+                });
             }
         }
+    }
 
-        // إشارةٌ بأدلتها الخمس. ولا تُبنى إلا هنا: `Finding` لا حقل اختياريًا
-        // فيه إلا ما هو اختياريٌّ في الواقع (`E1.value` · `E3.old`)، فبناؤه
-        // نفسه إنفاذٌ لـ`INV-1`.
-        if let Some(f) = finding {
-            return Outcome::PatternCandidate(Box::new(f));
-        }
+    // إشارةٌ بأدلتها الخمس. ولا تُبنى إلا هنا: `Finding` لا حقل اختياريًا
+    // فيه إلا ما هو اختياريٌّ في الواقع (`E1.value` · `E3.old`)، فبناؤه
+    // نفسه إنفاذٌ لـ`INV-1`.
+    if let Some(f) = finding {
+        return Outcome::PatternCandidate(Box::new(f));
+    }
 
-        // سلسلة واحدة لم يسقط أمامها نفيٌ صريح ولا زوج لها تكفي لمنع ادعاء
-        // النفي: `R1`·`R2`·`R6` غير مُقيَّمة عليها.
-        //
-        // **والسبب يُسمّى بالدليل لا بالافتراض** (`B5-D1`): زوجٌ تعذّر حسمه
-        // يعني مُحدِّدًا غائبًا؛ وصفرُ تعذّرٍ يعني أن المُحدِّدات كانت حاسمة
-        // ولم تتطابق. والجملتان مختلفتان عن الدليل.
-        if unevaluated > 0 {
-            return Outcome::Inconclusive {
-                reason: if scan.undecidable > 0 {
-                    InconclusiveReason::SelectorUnavailable {
-                        surviving_chains: unevaluated,
-                        undecidable_pairs: scan.undecidable,
-                    }
-                } else {
-                    InconclusiveReason::NoReentryPair {
-                        surviving_chains: unevaluated,
-                    }
-                },
-            };
-        }
+    // سلسلة واحدة لم يسقط أمامها نفيٌ صريح ولا زوج لها تكفي لمنع ادعاء
+    // النفي: `R1`·`R2`·`R6` غير مُقيَّمة عليها.
+    //
+    // **والسبب يُسمّى بالدليل لا بالافتراض** (`B5-D1`): زوجٌ تعذّر حسمه
+    // يعني مُحدِّدًا غائبًا؛ وصفرُ تعذّرٍ يعني أن المُحدِّدات كانت حاسمة
+    // ولم تتطابق. والجملتان مختلفتان عن الدليل.
+    if unevaluated > 0 {
+        return Outcome::Inconclusive {
+            reason: if scan.undecidable > 0 {
+                InconclusiveReason::SelectorUnavailable {
+                    surviving_chains: unevaluated,
+                    undecidable_pairs: scan.undecidable,
+                }
+            } else {
+                InconclusiveReason::NoReentryPair {
+                    surviving_chains: unevaluated,
+                }
+            },
+        };
+    }
 
-        // وتعذُّرُ حسم `R6` تعذُّرٌ، لا نفي.
-        if let Some(reason) = undetermined.into_iter().next() {
-            return Outcome::Inconclusive { reason };
-        }
+    // وتعذُّرُ حسم `R6` تعذُّرٌ، لا نفي.
+    if let Some(reason) = undetermined.into_iter().next() {
+        return Outcome::Inconclusive { reason };
+    }
 
-        Outcome::NoFinding {
-            reason: negated
-                .into_iter()
-                .next()
-                .expect("لا سلسلة صامدة ⇒ كلها منفيّة"),
-        }
+    Outcome::NoFinding {
+        reason: negated
+            .into_iter()
+            .next()
+            .expect("لا سلسلة صامدة ⇒ كلها منفيّة"),
     }
 }
 
@@ -190,6 +234,66 @@ pub fn match_identity(a: &FrameIdentity, b: &FrameIdentity) -> IdentityMatch {
         (SelectorEvidence::NoCalldata, SelectorEvidence::NoCalldata) => IdentityMatch::Same,
         (SelectorEvidence::Known(x), SelectorEvidence::Known(y)) if x == y => IdentityMatch::Same,
         _ => IdentityMatch::Different,
+    }
+}
+
+/// **قاعدة الزوج** — ما يجعل إطارين زوجًا عند detector بعينه.
+///
+/// # لماذا معاملٌ لا نسختان
+///
+/// `R3`..`R6` واحدة في الحالتين، والفرق **في `R1`/`R2` وحدهما**. ونسخُ
+/// المسار كله لـdetector ثانٍ يعيد عطب `6992e1a`: منطقٌ مكرَّر يتباعد بصمت،
+/// وحارسٌ يحرس نسخته لا الشفرة (`INV-5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairingRule {
+    /// الهوية الثلاثية كاملة — `reentrancy.classic`.
+    SameIdentity,
+    /// نفس `(العنوان, الشفرة)` و**مُحدِّد مختلف** — `reentrancy.cross_function`.
+    ///
+    /// وهذا صنفٌ مقيس لا مفترَض: سبعٌ من اثنتي عشرة حادثة موثَّقة في `B-5`
+    /// منه (`docs/20 §4`).
+    CrossFunction,
+}
+
+/// حكمُ القاعدة على إطارين — **ثلاثي**، كالهوية نفسها.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PairVerdict {
+    /// ينطبق شرط الزوج.
+    Matches,
+    /// لا ينطبق.
+    DoesNotMatch,
+    /// **لا يُحسم**: المُحدِّد غائب عن الدليل، فلا يُعرَف أهو نفسه أم غيره.
+    Undecidable,
+}
+
+impl PairingRule {
+    /// # المُحدِّد يُقارَن مرة واحدة
+    ///
+    /// تمرّ القاعدتان بـ[`match_identity`] نفسها، فلا تتكرر منطقُ الثلاثية
+    /// ولا تتباعد نسختاها.
+    ///
+    /// و`Undecidable` **مشتركة**: غيابُ المُحدِّد يمنع الحسم في الاتجاهين —
+    /// لا يُدَّعى تطابقٌ ولا اختلاف من نقصِ دليل.
+    pub fn verdict(self, a: &FrameIdentity, b: &FrameIdentity) -> PairVerdict {
+        match match_identity(a, b) {
+            IdentityMatch::Undecidable => PairVerdict::Undecidable,
+            IdentityMatch::Same => match self {
+                PairingRule::SameIdentity => PairVerdict::Matches,
+                PairingRule::CrossFunction => PairVerdict::DoesNotMatch,
+            },
+            // `Different` عند [`match_identity`] تشمل اختلاف العنوان أو
+            // الشفرة. والتقاطع يشترط تطابقهما، فيُفحص هنا صراحةً.
+            IdentityMatch::Different => match self {
+                PairingRule::SameIdentity => PairVerdict::DoesNotMatch,
+                PairingRule::CrossFunction => {
+                    if a.address == b.address && a.code == b.code {
+                        PairVerdict::Matches
+                    } else {
+                        PairVerdict::DoesNotMatch
+                    }
+                }
+            },
+        }
     }
 }
 
@@ -279,6 +383,17 @@ pub struct ReentryScan {
 /// و«في السلالة» شرط لا تجميل: نداءان متتاليان لنفس العقد **إخوة**، ولا
 /// إعادة دخول بينهما. الخلط بينهما مصدر false positive مباشر.
 pub fn scan_reentry(frames: &[IndexedFrame]) -> ReentryScan {
+    scan_pairs(frames, PairingRule::SameIdentity)
+}
+
+/// و`R1'`+`R2'`: إطار لاحق في السلالة بنفس `(العنوان, الشفرة)` و**مُحدِّد
+/// مختلف** — أساس `reentrancy.cross_function`.
+pub fn scan_cross_function(frames: &[IndexedFrame]) -> ReentryScan {
+    scan_pairs(frames, PairingRule::CrossFunction)
+}
+
+/// المسح بقاعدةٍ ما — **المصدر الوحيد** لكلتيهما.
+fn scan_pairs(frames: &[IndexedFrame], rule: PairingRule) -> ReentryScan {
     let mut pairs = Vec::new();
     let mut undecidable = 0usize;
 
@@ -287,10 +402,10 @@ pub fn scan_reentry(frames: &[IndexedFrame]) -> ReentryScan {
             if oi == ii || !inner.ancestors.contains(&outer.id) {
                 continue;
             }
-            match match_identity(&outer.identity, &inner.identity) {
-                IdentityMatch::Same => pairs.push((oi, ii)),
-                IdentityMatch::Undecidable => undecidable += 1,
-                IdentityMatch::Different => {}
+            match rule.verdict(&outer.identity, &inner.identity) {
+                PairVerdict::Matches => pairs.push((oi, ii)),
+                PairVerdict::Undecidable => undecidable += 1,
+                PairVerdict::DoesNotMatch => {}
             }
         }
     }
@@ -362,7 +477,11 @@ fn collect_chains(t: &AccessTimeline) -> Vec<Chain> {
 /// اختبارًا واحدًا، لأن العدّاد يحسبه بنسخته الخاصة. فالحارس كان يحرس
 /// دالةً مساعدة لا الوصل.
 fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
-    scoped_chains(t).2.into_iter().map(|s| s.chain).collect()
+    scoped_chains(t, PairingRule::SameIdentity)
+        .2
+        .into_iter()
+        .map(|s| s.chain)
+        .collect()
 }
 
 /// السلاسل المعتبَرة، **ومع كلٍّ إطارها الداخلي** إن غطّاها زوج.
@@ -370,9 +489,12 @@ fn chains_in_scope(t: &AccessTimeline) -> Vec<Chain> {
 /// وهذا هو المصدر الوحيد: يستعمله [`Detector::run`] والعدّادات المكشوفة
 /// للاختبار. و`None` تعني «لا زوج أصلًا» — أي أن `R1`/`R2`/`R6` غير مُقيَّمة،
 /// لا أنها سقطت.
-fn scoped_chains(t: &AccessTimeline) -> (Vec<IndexedFrame>, ReentryScan, Vec<Scoped>) {
+fn scoped_chains(
+    t: &AccessTimeline,
+    rule: PairingRule,
+) -> (Vec<IndexedFrame>, ReentryScan, Vec<Scoped>) {
     let frames = index_frames(t);
-    let scan = scan_reentry(&frames);
+    let scan = scan_pairs(&frames, rule);
 
     let mut out = Vec::new();
     for chain in collect_chains(t) {
@@ -426,7 +548,7 @@ impl ReentrancyClassic {
         &self,
         t: &AccessTimeline,
     ) -> Vec<(ChainFacts, Option<StaleReadOutcome>)> {
-        let (frames, _, scoped) = scoped_chains(t);
+        let (frames, _, scoped) = scoped_chains(t, PairingRule::SameIdentity);
         scoped
             .iter()
             .map(|Scoped { chain, pair }| {
@@ -489,6 +611,7 @@ fn covering_pair(
 /// [`Chain`]، والسلالة من [`IndexedFrame`]، والقراءة القديمة من `R6`. فلا
 /// موضع لتخمين ولا لقيمة افتراضية.
 fn build_finding(
+    detector: &'static str,
     t: &AccessTimeline,
     chain: &Chain,
     outer: &IndexedFrame,
@@ -526,7 +649,7 @@ fn build_finding(
     };
 
     Finding {
-        detector: "reentrancy.classic",
+        detector,
         e1: ExternalCall {
             frame: call_event.frame,
             seq: call_event.seq,
