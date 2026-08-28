@@ -57,12 +57,20 @@ pub struct ChainId(pub u64);
 impl ChainId {
     pub const ETHEREUM: Self = Self(1);
 
+    /// **Arbitrum One** — أول شبكة ثانية، مضافةٌ بعد قياسٍ لا بافتراض.
+    ///
+    /// والاسم `arbitrum-one` بالتحديد لا `arbitrum`: فـ**Arbitrum Nova**
+    /// شبكةٌ أخرى برقمٍ آخر (`42170`)، واسمٌ عامٌّ يجمعهما يدعو إلى الخلط
+    /// الذي بُني حارس `eth_chainId` لمنعه.
+    pub const ARBITRUM_ONE: Self = Self(42161);
+
     /// الاسم المتعارَف، إن كان معروفًا.
     ///
     /// و`None` ليست عطبًا: شبكةٌ برقمٍ لا نعرف اسمها تبقى **مُعرَّفة برقمها**.
     pub fn name(self) -> Option<&'static str> {
         match self.0 {
             1 => Some("ethereum"),
+            42161 => Some("arbitrum-one"),
             _ => None,
         }
     }
@@ -71,6 +79,7 @@ impl ChainId {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "ethereum" => Some(Self::ETHEREUM),
+            "arbitrum-one" => Some(Self::ARBITRUM_ONE),
             _ => None,
         }
     }

@@ -133,7 +133,7 @@ fn evidence_that_does_not_match_its_recorded_hash_is_refused() {
     std::fs::write(
         dir.join("manifest.json"),
         format!(
-            r#"{{"tx_hash":"0x{tx}","stored_as":"S7.raw","source_host":"example.test",
+            r#"{{"chain":1,"tx_hash":"0x{tx}","stored_as":"S7.raw","source_host":"example.test",
                  "payload_bytes":{len},"raw_sha256":"0x{wrong}"}}"#,
             tx = "11".repeat(32),
             len = payload.len(),

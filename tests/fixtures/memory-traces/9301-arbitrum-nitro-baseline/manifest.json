@@ -1,0 +1,19 @@
+{
+    "schema": "1",
+    "chain": 42161,
+    "note": "structLogs captured with enableMemory=true. Stored OUTSIDE sources/ because sources/ is frozen and enters content_hash. Hash is over the UNCOMPRESSED payload.",
+    "fixture": "9301-arbitrum-nitro-baseline",
+    "tx_hash": "0x138623623974647775a90ee4a7e1a9a257d030b76faeb0db9c6b460d3edc0a06",
+    "block_number": 499396900,
+    "id": "S7",
+    "method": "debug_traceTransaction",
+    "tracer": "structLogs",
+    "config": "enableMemory=true",
+    "source_host": "late-yolo-surf.arbitrum-mainnet.quiknode.pro",
+    "source_note": "Arbitrum One - أول دليل خارج إيثيريوم. الْتُقط بعد قياس توافق موثّق.",
+    "stored_as": "S7.raw.gz",
+    "payload_bytes": 63041244,
+    "on_disk_bytes": 629320,
+    "steps": 14227,
+    "raw_sha256": "0x43ec423acc3ed4f0ad087cddc0e540fcce093423c18b1dcf355394a15291c45d"
+}

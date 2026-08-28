@@ -27,6 +27,12 @@ use std::path::{Path, PathBuf};
 /// ما يُقرأ من `manifest.json` — وما لا يُقرأ منه يُتجاهل.
 #[derive(serde::Deserialize)]
 struct Manifest {
+    /// **رقم الشبكة — جزءٌ من هويّة الدليل لا وصفٌ له.**
+    ///
+    /// وغيابُه خطأ لا يُتسامح معه: دليلٌ بلا شبكة يمكن فتحه على أي شبكة،
+    /// فيُنتج تقريرًا صحيح الشكل عن معاملةٍ أخرى — وهو العيب عينه الذي
+    /// يمنعه حارس `eth_chainId` في المسار الحيّ.
+    chain: Option<u64>,
     tx_hash: Option<String>,
     stored_as: String,
     source_host: String,
@@ -56,8 +62,16 @@ impl RecordedProvider {
     /// وما لا يحمل `tx_hash` يُتخطّى بلا خطأ: أقدم دليلين في المستودع
     /// (`0002` و`0003`) التُقطا قبل أن يسجّل المُلتقِط الهاش، فهما خارج
     /// الفهرسة بحكم الدليل لا بحكم عطب.
-    /// و`chain` **يُصرَّح به**: الـmanifest لا يحمله (ثغرة في الصيغة)، فلا
-    /// يُفترض هنا صامتًا.
+    /// # والشبكة تُقرأ من الدليل، ولا تُفرَض عليه
+    ///
+    /// كان `chain` يُصرَّح به لأن الصيغة لم تكن تحمله. وقد صارت تحمله:
+    ///
+    /// * الـmanifest يطابق `chain` ⟶ يُفهرَس.
+    /// * يخالفه ⟶ **يُتخطّى** — دليلُ شبكةٍ أخرى، وذلك ليس عطبًا.
+    /// * بلا حقل `chain` ⟶ **خطأ مسمّى**. فدليلٌ يقبل أن يُفتح على أي شبكة
+    ///   هو ما يُنتج تقريرًا صحيح الشكل عن معاملةٍ أخرى.
+    ///
+    /// فالمعامل صار **أي شبكةٍ نفهرس من هذا المجلد**، لا **ما نفترضه عنه**.
     pub fn open(root: impl AsRef<Path>, chain: ChainId) -> Result<Self, ProviderError> {
         let root = root.as_ref();
         let read = std::fs::read_dir(root).map_err(|e| ProviderError::Unreachable {
@@ -83,6 +97,18 @@ impl RecordedProvider {
                     host: manifest_path.display().to_string(),
                     detail: e.to_string(),
                 })?;
+
+            // هويّة الشبكة قبل كل شيء: بلا حقلٍ لا يُفهرَس الدليل أصلًا.
+            let Some(declared) = manifest.chain else {
+                return Err(ProviderError::Malformed {
+                    host: manifest_path.display().to_string(),
+                    detail: "manifest بلا حقل chain — هويّة الشبكة جزءٌ من الدليل".to_owned(),
+                });
+            };
+            // دليلُ شبكةٍ أخرى: يُتخطّى، ولا يُعامَل عطبًا.
+            if ChainId(declared) != chain {
+                continue;
+            }
 
             let Some(hash) = manifest.tx_hash.as_deref() else {
                 continue;

@@ -1,5 +1,6 @@
 {
     "schema": "1",
+    "chain": 1,
     "note": "structLogs captured with enableMemory=true. Stored OUTSIDE sources/ because sources/ is frozen and enters content_hash. Hash is over the UNCOMPRESSED payload.",
     "fixture": "9104-proxy-selector-narrows",
     "tx_hash": "0xdbb47c8a88eb698d3a038403313905f8354f509a961b9a6b608ab78700c5d32f",
@@ -8,7 +9,7 @@
     "tracer": "structLogs",
     "config": "enableMemory=true",
     "source_host": "docs-demo.quiknode.pro",
-    "source_note": "demo endpoint - \u0644\u064a\u0633 \u0645\u0632\u0648\u0651\u062f\u064b\u0627 \u0645\u0639\u062a\u0645\u062f\u064b\u0627; \u064a\u064f\u0633\u062a\u0639\u0645\u0644 \u0644\u0623\u0646\u0647 \u0627\u0644\u0648\u062d\u064a\u062f \u0627\u0644\u0645\u0642\u064a\u0633 \u0627\u0644\u0630\u064a \u064a\u062e\u062f\u0645 struct logger",
+    "source_note": "demo endpoint - ليس مزوّدًا معتمدًا; يُستعمل لأنه الوحيد المقيس الذي يخدم struct logger",
     "stored_as": "S7.raw.gz",
     "payload_bytes": 37847688,
     "on_disk_bytes": 675770,
