@@ -31,8 +31,6 @@
 #![forbid(unsafe_code)]
 
 pub mod report;
-// الحكم الجامع — **غير موصول بعد**. القاعدة قرارٌ منتَجيّ لم يُحسم، والوحدة
-// تحمل الخيارات وكلفة كلٍّ منها. راجع `summary.rs`.
 pub mod summary;
 
 use evmx_core::{Address, B256};
@@ -41,6 +39,7 @@ use evmx_detectors::reentrancy::{ReentrancyClassic, ReentrancyCrossFunction};
 use evmx_rpc::{ProviderError, RawSource, TraceProvider};
 use evmx_trace::timeline::{TimelineError, timeline_from_struct_logs};
 use report::{Verdict, verdict_of};
+use summary::Summary;
 
 /// حدُّ الخطوات الافتراضي.
 ///
@@ -82,7 +81,10 @@ pub struct Report {
     pub tx: String,
     pub source: SourceInfo,
     pub evidence: EvidenceInfo,
+    /// حكم كل detector مستقلًّا — **وهو المخرَج، لا مقدّمةً لحكمٍ فوقه**.
     pub verdicts: Vec<Verdict>,
+    /// من قال ماذا. وصفٌ لا حكم: لا حقل جامع فيه (`summary.rs`).
+    pub summary: Summary,
 }
 
 /// حصيلةُ التحليل — **ثلاثية عند الجذر أيضًا**.
@@ -101,14 +103,48 @@ pub enum Analysis {
         source: SourceInfo,
         reason: String,
     },
+    /// الطلب نفسه غير صالح — قبل أن يُمَسّ أي دليل.
+    ///
+    /// واسمُ detector مجهول **خطأ لا تجاهُل**: تجاهلُه يُشغّل مجموعة غير
+    /// التي طُلبت، ويُرجع تقريرًا يبدو جوابًا عن سؤال لم يُسأل.
+    InvalidRequest {
+        reason: String,
+    },
 }
 
-/// الـdetectors المشغَّلة افتراضيًا.
-fn detectors() -> Vec<Box<dyn Detector>> {
+/// أي الـdetectors تُشغَّل.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Detectors {
+    /// كل المعروفة.
+    All,
+    /// بأسمائها كما في [`Detector::id`].
+    Named(Vec<String>),
+}
+
+/// كل الـdetectors المعروفة، بمعرّفاتها.
+pub fn known_detectors() -> Vec<Box<dyn Detector>> {
     vec![
         Box::new(ReentrancyClassic),
         Box::new(ReentrancyCrossFunction),
     ]
+}
+
+fn select(which: &Detectors) -> Result<Vec<Box<dyn Detector>>, String> {
+    match which {
+        Detectors::All => Ok(known_detectors()),
+        Detectors::Named(names) if names.is_empty() => Err("لم يُطلب أي detector".to_owned()),
+        Detectors::Named(names) => {
+            let mut out = Vec::new();
+            for name in names {
+                let found = known_detectors().into_iter().find(|d| d.id() == name);
+                match found {
+                    Some(d) => out.push(d),
+                    None => return Err(format!("detector مجهول: {name}")),
+                }
+            }
+            Ok(out)
+        }
+    }
 }
 
 /// يُخرج عنوان الجذر من كائن المعاملة.
@@ -128,12 +164,28 @@ fn root_address(transaction: &str) -> Result<Address, String> {
 
 /// الشريحة كاملة: إحضارٌ، فبناءٌ، فأحكام.
 pub fn analyze<P: TraceProvider>(provider: &P, tx: B256) -> Analysis {
-    analyze_with_limit(provider, tx, DEFAULT_STEP_LIMIT)
+    analyze_with(provider, tx, &Detectors::All, DEFAULT_STEP_LIMIT)
 }
 
 /// وبحدِّ خطوات صريح.
 pub fn analyze_with_limit<P: TraceProvider>(provider: &P, tx: B256, step_limit: usize) -> Analysis {
+    analyze_with(provider, tx, &Detectors::All, step_limit)
+}
+
+/// وباختيارٍ صريح للـdetectors وحدِّ الخطوات.
+pub fn analyze_with<P: TraceProvider>(
+    provider: &P,
+    tx: B256,
+    which: &Detectors,
+    step_limit: usize,
+) -> Analysis {
     let hash = format!("{tx:?}");
+
+    // الطلب يُفحص **قبل** أي إحضار: طلبٌ باطل لا يستهلك دليلًا.
+    let chosen = match select(which) {
+        Ok(d) => d,
+        Err(reason) => return Analysis::InvalidRequest { reason },
+    };
 
     let raw = match provider.fetch(tx) {
         Ok(raw) => raw,
@@ -168,10 +220,11 @@ pub fn analyze_with_limit<P: TraceProvider>(provider: &P, tx: B256, step_limit: 
         }
     };
 
-    let verdicts = detectors()
+    let verdicts: Vec<Verdict> = chosen
         .iter()
         .map(|d| verdict_of(d.id(), &d.run(&timeline)))
         .collect();
+    let summary = Summary::of(&verdicts);
 
     Analysis::Completed(Report {
         tx: hash,
@@ -181,6 +234,7 @@ pub fn analyze_with_limit<P: TraceProvider>(provider: &P, tx: B256, step_limit: 
             events: timeline.events.len(),
         },
         verdicts,
+        summary,
     })
 }
 

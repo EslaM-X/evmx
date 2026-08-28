@@ -1,91 +1,82 @@
-//! الحكم الجامع عند تعدّد الـdetectors — **قرارٌ مفتوح**.
+//! إحصاءُ أحكام الـdetectors — **وصفٌ، لا حكمٌ فوقها**.
 //!
-//! # المسألة
+//! # القرار: لا حكم جامع
 //!
-//! التقرير يحمل حكم كل detector مستقلًّا، وهذا محسوم. والسؤال: هل يحمل
-//! **فوقها** حقلًا جامعًا؟ وبأي قاعدة؟
+//! التقرير يحمل حكم كل detector مستقلًّا، **ولا يحمل فوقها حكمًا رابعًا**.
 //!
-//! # وليست مسألة أسلوب — القياس يقول إنها تقع كثيرًا
-//!
-//! على corpus الحوادث الاثنتي عشرة، اختلف الحكمان في **عشر** منها:
+//! والسبب مقيس: على corpus الحوادث الاثنتي عشرة اختلف الحكمان في **عشر**.
+//! فالاتفاق استثناء والاختلاف قاعدة.
 //!
 //! ```text
 //!                        classic          cross_function
 //!   9201 Visor           CANDIDATE        NO_FINDING
-//!   9202 NFT Trader      INCONCLUSIVE     CANDIDATE
-//!   9203 Jaypeggers      INCONCLUSIVE     NO_FINDING
 //!   9204 Curve           INCONCLUSIVE     CANDIDATE
-//!   9205 ChainPaint      CANDIDATE        CANDIDATE
-//!   9206 Lendf.Me        INCONCLUSIVE     CANDIDATE
-//!   9207 DFX Finance     INCONCLUSIVE     CANDIDATE
 //!   9208 Revest          CANDIDATE        NO_FINDING (GUARD_DETECTED)
-//!   9209 Rugged Art      INCONCLUSIVE     NO_FINDING (GUARD_DETECTED)
-//!   9210 Peapods         INCONCLUSIVE     NO_FINDING
-//!   9211 n00dleSwap      CANDIDATE        CANDIDATE
 //!   9212 HypeBears       CANDIDATE        INCONCLUSIVE
 //! ```
 //!
-//! فاتفاقُهما هو الاستثناء (`9205` · `9211` · `9203` · `9210`)، والاختلاف هو
-//! القاعدة.
+//! و«أي مرشَّح يفوز» يُخفي أن محرّكًا **نفى بسند** — كـ`9208`، حيث رصد
+//! التقاطع حارسًا حقيقيًا. و«الأقوى دليلًا» يفرض ترتيبًا دلاليًا بين
+//! المحرّكات لم يُثبَت.
 //!
-//! # الخيارات، وما تكلّفه
+//! فكلاهما يحتاج قاعدةَ قرارٍ جديدة. ولا قاعدة بلا سند — `F-b` و`B5-D2`.
 //!
-//! **(أ) `أي مرشَّح يفوز`** — إن قال أحدهما `CANDIDATE` فالجامع كذلك.
-//! أعلى استدعاءً، ويجعل `9208` (حارسٌ مرصود في التقاطع) مرشَّحًا لأن
-//! `classic` رآه. ويخفي أن نصف المحرّكات نفت.
+//! # ولماذا لا يوجد الحقل أصلًا
 //!
-//! **(ب) `الأقوى دليلًا`** — ترتيب `CANDIDATE > INCONCLUSIVE > NO_FINDING`.
-//! متسقٌ مع `INV-2`: لا يُدَّعى نفيٌ ما دام محرّكٌ لم يحسم. لكنه يجعل الجامع
-//! `INCONCLUSIVE` في `9203` و`9210` رغم أن كليهما له نفيٌ **مسنود** من
-//! أحدهما.
+//! تركُ حقلٍ جامع فارغًا **يُبقي الحكم ممكنًا بالبناء**: أولُ من يحتاج سطرًا
+//! في لوحة يملؤه، ويصير الترتيب أمرًا واقعًا بلا قرار.
 //!
-//! **(ج) لا حقل جامع** — يُترك للمستهلك أن يقرأ الحكمين. أصدقُها: الجمع
-//! **يفقد** أيَّهما قال ماذا، وهو ما تقوم عليه فلسفة المشروع. وأثقلُها على
-//! من يريد سطرًا واحدًا في لوحة.
+//! فـ[`Summary`] **لا يحمل حقلًا من نوع [`Status`]** — لا موضع يقبل حكمًا
+//! جامعًا. وهذا هو أسلوب المشروع نفسه: لا `winner()` على تعارض، ولا `latest`
+//! على [`BlockRef`]، ولا `into_inner` على تفسيرٍ غير موثوق.
 //!
-//! # ولماذا لم أختر
+//! والمنعُ بالنوع أصدق من المنع بالاتفاق.
 //!
-//! الثلاثة صحيحة تقنيًا. والفرق **منتَجيّ**: من يقرأ التقرير، وماذا يفعل
-//! بالسطر الجامع؟ ولوحةُ فرزٍ تريد (أ)، ومراجعُ أمنٍ يريد (ج)، و(ب) وسطٌ
-//! يحفظ `INV-2` ويخسر حدّة النفي المسنود.
-//!
-//! # المطلوب
-//!
-//! نفِّذ [`summarise`] أدناه بالقاعدة التي تختارها — وإن اخترت (ج) فاحذف
-//! هذه الوحدة وقُل ذلك، فحذفُها قرارٌ مثل تنفيذها.
+//! [`Status`]: crate::report::Status
+//! [`BlockRef`]: https://docs.rs/evmx-state
 
 use crate::report::{Status, Verdict};
 
-/// الحكم الجامع فوق أحكام الـdetectors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Summary {
-    /// محرّكٌ واحد على الأقل أخرج إشارة.
-    Candidate,
-    /// لا إشارة، وبقي ما لم يُحسم.
-    Inconclusive,
-    /// لا إشارة، وكلُّ ما جرى حُسم نفيًا مسنودًا.
-    NoFinding,
+/// من قال ماذا — **بالأسماء، لا بحصيلة**.
+///
+/// # ما ليس فيها
+///
+/// لا حقل `overall`، ولا `verdict`، ولا أي [`Status`]. فمن أراد حكمًا واحدًا
+/// فعليه أن يعرّف قاعدته ويتحمّلها — لا أن يجدها هنا جاهزة بلا سند.
+///
+/// [`Status`]: crate::report::Status
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Summary {
+    /// الـdetectors التي أخرجت إشارة بأدلتها.
+    pub candidates: Vec<String>,
+    /// وتلك التي **لم تحسم**.
+    pub inconclusive: Vec<String>,
+    /// وتلك التي نفت **بسند مسمّى**.
+    pub no_finding: Vec<String>,
 }
 
-/// يطوي أحكام الـdetectors إلى حكم واحد.
-///
-/// # المعطيات
-///
-/// * `verdicts` — حكمٌ لكل detector شُغِّل، بترتيب تشغيلها. لا تكون فارغة:
-///   `analyze` يشغّل اثنين على الأقل.
-///
-/// # ما يجب أن يبقى صحيحًا مهما كانت القاعدة
-///
-/// * لا يُخرَج [`Summary::NoFinding`] وأحدُ الأحكام `INCONCLUSIVE` — ذلك
-///   نفيٌ مع بقاء ما لم يُحسم، وهو `INV-2` بعينه.
-/// * والحقل الجامع **لا يستبدل** أحكام الـdetectors في التقرير؛ يُضاف فوقها.
-///
-/// # TODO — قرارك
-///
-/// نفِّذ القاعدة. خمسة أسطر تكفي لأيٍّ من الخيارات (أ) أو (ب).
-pub fn summarise(verdicts: &[Verdict]) -> Summary {
-    let _ = verdicts;
-    let _ = Status::PatternCandidate;
-    todo!("اختر القاعدة — راجع وثيقة الوحدة أعلاه")
+impl Summary {
+    /// يوزّع الأحكام على مجموعاتها. **ولا يقارن بينها.**
+    ///
+    /// وكل detector يظهر في مجموعة واحدة بالضبط، فمجموع الثلاث هو عدد
+    /// الأحكام — وهذا ما يجعل التوزيع **بلا فقدان**.
+    pub fn of(verdicts: &[Verdict]) -> Self {
+        let pick = |want: Status| -> Vec<String> {
+            verdicts
+                .iter()
+                .filter(|v| v.status == want)
+                .map(|v| v.detector.clone())
+                .collect()
+        };
+        Self {
+            candidates: pick(Status::PatternCandidate),
+            inconclusive: pick(Status::Inconclusive),
+            no_finding: pick(Status::NoFinding),
+        }
+    }
+
+    /// عدد الأحكام الموزَّعة — للتحقق من أن التوزيع لم يُسقط شيئًا.
+    pub fn total(&self) -> usize {
+        self.candidates.len() + self.inconclusive.len() + self.no_finding.len()
+    }
 }
