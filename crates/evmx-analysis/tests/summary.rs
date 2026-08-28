@@ -6,7 +6,7 @@
 use evmx_analysis::report::Status;
 use evmx_analysis::{Analysis, Detectors, analyze, analyze_with};
 use evmx_core::B256;
-use evmx_rpc::RecordedProvider;
+use evmx_rpc::{ChainId, RecordedProvider};
 use std::path::PathBuf;
 
 /// `9201` — `classic` يرصده، والتقاطع ينفي بسند.
@@ -24,6 +24,7 @@ const CROSS: &str = "reentrancy.cross_function";
 fn provider() -> RecordedProvider {
     RecordedProvider::open(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/memory-traces"),
+        ChainId::ETHEREUM,
     )
     .expect("مجلد الأدلة")
 }

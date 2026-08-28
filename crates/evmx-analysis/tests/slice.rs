@@ -11,7 +11,7 @@
 use evmx_analysis::report::Status;
 use evmx_analysis::{Analysis, analyze, analyze_with_limit};
 use evmx_core::B256;
-use evmx_rpc::RecordedProvider;
+use evmx_rpc::{ChainId, RecordedProvider};
 use std::path::PathBuf;
 
 /// `9206` — `Lendf.Me`، إعادة الدخول المتقاطعة الموثَّقة عبر `ERC-777`.
@@ -22,6 +22,7 @@ const VISOR: &str = "0x69272d8c84d67d1da2f6425b339192fa472898dce936f24818fda415c
 fn provider() -> RecordedProvider {
     RecordedProvider::open(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/memory-traces"),
+        ChainId::ETHEREUM,
     )
     .expect("مجلد الأدلة")
 }

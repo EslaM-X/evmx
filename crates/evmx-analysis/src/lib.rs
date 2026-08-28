@@ -30,6 +30,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod api;
 pub mod report;
 pub mod summary;
 
@@ -51,6 +52,10 @@ pub const DEFAULT_STEP_LIMIT: usize = 1_000_000;
 /// منشأ الدليل كما يظهر في التقرير.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SourceInfo {
+    /// الشبكة — رقمُها كما في `EIP-155`.
+    pub chain_id: u64,
+    /// واسمُها المتعارَف إن كان معروفًا. و`null` لا تعني عطبًا.
+    pub chain: Option<&'static str>,
     pub method: &'static str,
     /// المضيف وحده — لا رابط ولا مفتاح.
     pub endpoint_host: String,
@@ -61,6 +66,8 @@ pub struct SourceInfo {
 impl From<&RawSource> for SourceInfo {
     fn from(s: &RawSource) -> Self {
         Self {
+            chain_id: s.chain.0,
+            chain: s.chain.name(),
             method: s.method,
             endpoint_host: s.endpoint_host.clone(),
             recorded: s.recorded,

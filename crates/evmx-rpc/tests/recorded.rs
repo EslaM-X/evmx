@@ -8,7 +8,7 @@
 //! ولا تتصل بشبكة: `INV-6` قائم.
 
 use evmx_core::B256;
-use evmx_rpc::{ProviderError, RecordedProvider, TraceProvider};
+use evmx_rpc::{ChainId, ProviderError, RecordedProvider, TraceProvider};
 use std::path::PathBuf;
 
 /// `9103` — دليل صغير ومعروف الأرقام (`docs/19 §4`).
@@ -26,7 +26,7 @@ fn fixtures() -> PathBuf {
 }
 
 fn provider() -> RecordedProvider {
-    RecordedProvider::open(fixtures()).expect("مجلد الأدلة")
+    RecordedProvider::open(fixtures(), ChainId::ETHEREUM).expect("مجلد الأدلة")
 }
 
 /// **الفهرسة تتخطّى ما لا هاش له، ولا تفشل به.**
@@ -142,7 +142,7 @@ fn evidence_that_does_not_match_its_recorded_hash_is_refused() {
     )
     .unwrap();
 
-    let p = RecordedProvider::open(dir.parent().unwrap()).unwrap();
+    let p = RecordedProvider::open(dir.parent().unwrap(), ChainId::ETHEREUM).unwrap();
     let tx: B256 = format!("0x{}", "11".repeat(32)).parse().unwrap();
 
     match p.fetch(tx) {

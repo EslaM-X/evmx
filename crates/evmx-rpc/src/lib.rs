@@ -33,6 +33,37 @@ mod recorded;
 #[cfg(feature = "recorded")]
 pub use recorded::RecordedProvider;
 
+/// هوية الشبكة — رقمُها كما في `EIP-155`.
+///
+/// # ولماذا رقمٌ لا اسم
+///
+/// الأسماء تتبدّل وتتشابه، والرقم جزءٌ من توقيع المعاملة نفسها. فهو الهوية
+/// التي لا تختلف عليها عقدتان.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+pub struct ChainId(pub u64);
+
+impl ChainId {
+    pub const ETHEREUM: Self = Self(1);
+
+    /// الاسم المتعارَف، إن كان معروفًا.
+    ///
+    /// و`None` ليست عطبًا: شبكةٌ برقمٍ لا نعرف اسمها تبقى **مُعرَّفة برقمها**.
+    pub fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("ethereum"),
+            _ => None,
+        }
+    }
+
+    /// من الاسم المتعارَف. واسمٌ مجهول ⇒ `None` — **لا افتراضَ للشبكة**.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "ethereum" => Some(Self::ETHEREUM),
+            _ => None,
+        }
+    }
+}
+
 /// منشأ الدليل — **ما يجوز حفظه، لا أكثر**.
 ///
 /// # ولا مفتاح ولا رابط كامل
@@ -44,6 +75,14 @@ pub use recorded::RecordedProvider;
 /// يقبل رابطًا كاملًا أصلًا.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RawSource {
+    /// الشبكة التي جاء منها الدليل.
+    ///
+    /// # ولماذا يُصرَّح بها للمزوّد المسجَّل
+    ///
+    /// صيغةُ التسجيل الحالية **لا تحمل الشبكة** في `manifest.json` — وهي
+    /// ثغرةٌ مقيسة في الصيغة، لا في هذه الطبقة. فبدل افتراضِ شبكةٍ بعينها
+    /// صامتًا، يُصرّح بها فاتحُ المزوّد، فتظهر الثغرة بدل أن تُخبَّأ.
+    pub chain: ChainId,
     /// اسم طريقة الـRPC كما طُلبت.
     pub method: &'static str,
     /// **المضيف وحده** — `docs-demo.quiknode.pro` مثلًا.
@@ -117,6 +156,12 @@ pub enum ProviderError {
 /// وحدُّ الحجم من مسؤوليته: يفحصه **قبل** التسليم، ويرفع
 /// [`ProviderError::TooLarge`] بدل تسليم ما لا يُوثَق به.
 pub trait TraceProvider {
+    /// الشبكة التي يخدمها هذا المزوّد.
+    ///
+    /// ويُفحص الطلب ضدّها: طلبٌ لشبكةٍ غير التي يخدمها **يُرفض**، ولا
+    /// يُنفَّذ على غيرها.
+    fn chain(&self) -> ChainId;
+
     /// يُحضر أثر المعاملة وكائنها معًا.
     ///
     /// معًا لأن بانِي الـIR يحتاج الاثنين، وفصلُهما يُدخل حالةً وسيطة

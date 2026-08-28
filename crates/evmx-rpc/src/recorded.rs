@@ -16,7 +16,9 @@
 //! والمستودع يحرس هذا في الاختبارات اليوم. وهنا ينتقل الحارس من «وقت
 //! الاختبار» إلى «وقت الاستعمال».
 
-use crate::{DEFAULT_MAX_PAYLOAD_BYTES, ProviderError, RawSource, RawTrace, TraceProvider};
+use crate::{
+    ChainId, DEFAULT_MAX_PAYLOAD_BYTES, ProviderError, RawSource, RawTrace, TraceProvider,
+};
 use evmx_core::B256;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -45,6 +47,7 @@ struct Entry {
 pub struct RecordedProvider {
     index: BTreeMap<B256, Entry>,
     max_payload_bytes: usize,
+    chain: ChainId,
 }
 
 impl RecordedProvider {
@@ -53,7 +56,9 @@ impl RecordedProvider {
     /// وما لا يحمل `tx_hash` يُتخطّى بلا خطأ: أقدم دليلين في المستودع
     /// (`0002` و`0003`) التُقطا قبل أن يسجّل المُلتقِط الهاش، فهما خارج
     /// الفهرسة بحكم الدليل لا بحكم عطب.
-    pub fn open(root: impl AsRef<Path>) -> Result<Self, ProviderError> {
+    /// و`chain` **يُصرَّح به**: الـmanifest لا يحمله (ثغرة في الصيغة)، فلا
+    /// يُفترض هنا صامتًا.
+    pub fn open(root: impl AsRef<Path>, chain: ChainId) -> Result<Self, ProviderError> {
         let root = root.as_ref();
         let read = std::fs::read_dir(root).map_err(|e| ProviderError::Unreachable {
             host: root.display().to_string(),
@@ -102,6 +107,7 @@ impl RecordedProvider {
         Ok(Self {
             index,
             max_payload_bytes: DEFAULT_MAX_PAYLOAD_BYTES,
+            chain,
         })
     }
 
@@ -138,6 +144,10 @@ fn read_payload(entry: &Entry) -> Result<String, ProviderError> {
 }
 
 impl TraceProvider for RecordedProvider {
+    fn chain(&self) -> ChainId {
+        self.chain
+    }
+
     fn fetch(&self, tx: B256) -> Result<RawTrace, ProviderError> {
         let Some(entry) = self.index.get(&tx) else {
             return Err(ProviderError::TransactionNotFound { tx });
@@ -187,6 +197,7 @@ impl TraceProvider for RecordedProvider {
             payload,
             transaction,
             provenance: RawSource {
+                chain: self.chain,
                 method: "debug_traceTransaction",
                 endpoint_host: entry.source_host.clone(),
                 recorded: true,
