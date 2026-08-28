@@ -18,6 +18,7 @@
 //! الأقواس وحده، فأنتجت من ردٍّ مبتور **JSON صالحًا وناقصًا** مرّ كل فحص
 //! شكلي. فالتحليل قبل الاقتطاع هو الدرس المستفاد منها.
 
+use crate::chain::chain_verdict;
 use crate::envelope::{RpcFailure, result_slice};
 use crate::{
     ChainId, DEFAULT_MAX_PAYLOAD_BYTES, ProviderError, RawSource, RawTrace, TraceProvider,
@@ -25,37 +26,74 @@ use crate::{
 use evmx_core::B256;
 use std::time::Duration;
 
-/// مزوّدٌ يستعلم عقدة `JSON-RPC` حيّة.
+/// نقطة نهاية `JSON-RPC` **لم تُتحقَّق شبكتها بعد** — ولا تُحضر أثرًا.
+///
+/// # لماذا نوعان لا نوع
+///
+/// شبكةُ العقدة **تُقاس ولا تُعلَن**. ومزوّدٌ يقبل `ChainId` تصريحًا يجعل
+/// توجيهَ رقمِ إيثيريوم إلى عقدة أخرى ينتج تقريرًا **صحيح الشكل عن معاملةٍ
+/// أخرى** — وهو ما يحذّر منه `evmx-analysis::api` بنصّه. والحارس القائم هناك
+/// يقارن **المطلوب بالمُعلَن**، ولا شيء كان يقارن **المُعلَن بالفعلي**.
+///
+/// فبدل فحصٍ وقت التشغيل يُنسى، الحالةُ غير المشروعة **غير قابلة للتمثيل**:
+/// هذا النوع لا يُنفّذ [`TraceProvider`]، و[`LiveProvider`] لا يُبنى إلا من
+/// [`LiveEndpoint::verify`]. فالإحضار من عقدةٍ مجهولة الشبكة لا يُكتب أصلًا.
 ///
 /// # والرابط لا يُعرَض أبدًا
 ///
 /// روابط المزوّدين تحمل المفاتيح في المسار أو الاستعلام. فالرابط محفوظٌ
 /// خاصًّا، ولا يظهر في المنشأ ولا في رسائل الأخطاء — و[`std::fmt::Debug`]
 /// **مكتوبٌ يدويًا** ليحجبه، فلا يتسرّب بطباعةٍ عابرة في سجلّ.
-pub struct LiveProvider {
+pub struct LiveEndpoint {
     endpoint: String,
     host: String,
-    chain: ChainId,
     max_payload_bytes: usize,
     timeout: Duration,
+}
+
+impl std::fmt::Debug for LiveEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveEndpoint")
+            .field("endpoint", &"<REDACTED>")
+            .field("host", &self.host)
+            .finish()
+    }
+}
+
+/// عقدةٌ **قِيست شبكتها وطابقت المُعلَنة**.
+///
+/// ولا سبيل إلى بنائه غير [`LiveEndpoint::verify`] — فوجودُ قيمةٍ من هذا
+/// النوع **هو** الدليل على أن `eth_chainId` سُئل وأجاب بالمطابقة.
+pub struct LiveProvider {
+    endpoint: LiveEndpoint,
+    chain: ChainId,
 }
 
 impl std::fmt::Debug for LiveProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LiveProvider")
             .field("endpoint", &"<REDACTED>")
-            .field("host", &self.host)
+            .field("host", &self.endpoint.host)
             .field("chain", &self.chain)
             .finish()
     }
 }
 
 impl LiveProvider {
+    /// المضيف — وهو **كل** ما يُنشر عن نقطة النهاية.
+    pub fn host(&self) -> &str {
+        &self.endpoint.host
+    }
+}
+
+impl LiveEndpoint {
     /// المهلة الافتراضية. تتبّعُ 200 ميجابايت يستغرق دقائق على وصلة عادية.
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
     /// ورابطٌ بلا مضيف يُرفض — **ولا تُخمَّن عقدة**.
-    pub fn new(endpoint: impl Into<String>, chain: ChainId) -> Result<Self, ProviderError> {
+    ///
+    /// ولا شبكةَ هنا: هذه نقطةُ نهاية، وشبكتُها تُقاس في [`Self::verify`].
+    pub fn new(endpoint: impl Into<String>) -> Result<Self, ProviderError> {
         let endpoint = endpoint.into();
         let host = host_of(&endpoint).ok_or_else(|| ProviderError::Malformed {
             // ولا يُعاد الرابط في الرسالة: قد يحمل مفتاحًا.
@@ -65,9 +103,30 @@ impl LiveProvider {
         Ok(Self {
             endpoint,
             host,
-            chain,
             max_payload_bytes: DEFAULT_MAX_PAYLOAD_BYTES,
             timeout: Self::DEFAULT_TIMEOUT,
+        })
+    }
+
+    /// **يسأل العقدة عن شبكتها، ويقارنها بالمُعلَنة.**
+    ///
+    /// ```text
+    /// eth_chainId ──► طابقت      ⟶ LiveProvider
+    ///             ──► خالفت      ⟶ ChainMismatch
+    ///             ──► لم تُقَس    ⟶ ChainUnverifiable
+    /// ```
+    ///
+    /// والحالات ثلاث لا اثنتان (`INV-2`): عقدةٌ لا تجيب عن شبكتها **ليست
+    /// مطابِقة ولا مخالِفة** — هي مجهولة، وتُرفض بسببٍ يسمّي ما جهلناه بدل
+    /// أن يُفترض التطابق صمتًا.
+    pub fn verify(self, declared: ChainId) -> Result<LiveProvider, ProviderError> {
+        let raw = self.call("eth_chainId", "[]")?;
+        let slice = self.extract("eth_chainId", &raw)?;
+        let actual = chain_verdict(declared, &slice, &self.host)?;
+
+        Ok(LiveProvider {
+            endpoint: self,
+            chain: actual,
         })
     }
 
@@ -181,21 +240,21 @@ impl TraceProvider for LiveProvider {
     fn fetch(&self, tx: B256) -> Result<RawTrace, ProviderError> {
         let hash = format!("{tx:?}");
 
-        let tx_raw = self.call("eth_getTransactionByHash", &format!("[\"{hash}\"]"))?;
-        let transaction = self.extract("eth_getTransactionByHash", &tx_raw)?;
+        let tx_raw = self.endpoint.call("eth_getTransactionByHash", &format!("[\"{hash}\"]"))?;
+        let transaction = self.endpoint.extract("eth_getTransactionByHash", &tx_raw)?;
 
-        let trace_raw = self.call(
+        let trace_raw = self.endpoint.call(
             "debug_traceTransaction",
             &format!(
                 "[\"{hash}\",{{\"enableMemory\":true,\"disableStack\":false,\"disableStorage\":false}}]"
             ),
         )?;
-        let payload = self.extract("debug_traceTransaction", &trace_raw)?;
+        let payload = self.endpoint.extract("debug_traceTransaction", &trace_raw)?;
 
-        if payload.len() > self.max_payload_bytes {
+        if payload.len() > self.endpoint.max_payload_bytes {
             return Err(ProviderError::TooLarge {
                 bytes: Some(payload.len()),
-                limit: self.max_payload_bytes,
+                limit: self.endpoint.max_payload_bytes,
             });
         }
 
@@ -206,13 +265,13 @@ impl TraceProvider for LiveProvider {
             provenance: RawSource {
                 chain: self.chain,
                 method: "debug_traceTransaction",
-                endpoint_host: self.host.clone(),
+                endpoint_host: self.endpoint.host.clone(),
                 recorded: false,
             },
         })
     }
 
     fn max_payload_bytes(&self) -> usize {
-        self.max_payload_bytes
+        self.endpoint.max_payload_bytes
     }
 }

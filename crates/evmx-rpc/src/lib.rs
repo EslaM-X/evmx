@@ -34,10 +34,11 @@ pub use envelope::{RpcFailure, result_slice};
 mod replay;
 pub use replay::ReplayProvider;
 
+mod chain;
 #[cfg(feature = "live")]
 mod live;
 #[cfg(feature = "live")]
-pub use live::LiveProvider;
+pub use live::{LiveEndpoint, LiveProvider};
 
 #[cfg(feature = "recorded")]
 mod recorded;
@@ -168,6 +169,25 @@ pub enum ProviderError {
     /// تعذّر الوصول أصلًا — شبكة، مهلة، قرص.
     #[error("تعذّر الوصول إلى {host}: {detail}")]
     Unreachable { host: String, detail: String },
+
+    /// **العقدة تخدم شبكةً غير المُعلَنة.**
+    ///
+    /// وهذا رفضٌ لا تحذير: هاش المعاملة قد يوجد على شبكتين بمعنيين
+    /// مختلفين، فالإحضار من الشبكة الخطأ يُنتج تقريرًا **صحيح الشكل عن
+    /// معاملة أخرى**. والرقمان يُذكران معًا لأن أحدهما وحده لا يفيد.
+    #[error("{host} يخدم الشبكة {actual} والمُعلَن {declared}")]
+    ChainMismatch {
+        host: String,
+        declared: u64,
+        actual: u64,
+    },
+
+    /// **لم تُقَس شبكة العقدة** — لا أنها خالفت.
+    ///
+    /// `INV-2`: «لا نعرف» ≠ «لا يوجد». عقدةٌ لا تجيب عن `eth_chainId`
+    /// إجابةً مفهومة تبقى **مجهولة الشبكة**، ولا يُفترض تطابقها صمتًا.
+    #[error("تعذّر قياس شبكة {host}: {detail}")]
+    ChainUnverifiable { host: String, detail: String },
 }
 
 /// عقدُ إحضار الدليل.

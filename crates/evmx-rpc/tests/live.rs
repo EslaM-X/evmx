@@ -21,7 +21,7 @@
 #![cfg(feature = "live")]
 
 use evmx_core::B256;
-use evmx_rpc::{ChainId, LiveProvider, ProviderError, TraceProvider};
+use evmx_rpc::{ChainId, LiveEndpoint, ProviderError, TraceProvider};
 
 /// `0004` — أصغر دليل عندنا (1,125 خطوة)، فأخفّ ما يُطلب حيًّا.
 const SMALL_TX: &str = "0x96cf3d8654c616b56707f755157c765d393ff7043c6375dbb3306fa40aaa9aab";
@@ -37,7 +37,7 @@ fn endpoint() -> Option<String> {
 #[test]
 fn the_endpoint_never_leaks_not_even_in_debug() {
     let secret = "https://user:s3cr3t@node.example.test/v1/APIKEY123?token=XYZ";
-    let p = LiveProvider::new(secret, ChainId::ETHEREUM).expect("مزوّد");
+    let p = LiveEndpoint::new(secret).expect("نقطة نهاية");
 
     assert_eq!(p.host(), "node.example.test", "المضيف وحده");
 
@@ -51,7 +51,7 @@ fn the_endpoint_never_leaks_not_even_in_debug() {
 /// ورابطٌ بلا مضيف يُرفض — ولا تُخمَّن عقدة. وبلا شبكة كذلك.
 #[test]
 fn a_url_without_a_host_is_refused() {
-    match LiveProvider::new("", ChainId::ETHEREUM) {
+    match LiveEndpoint::new("") {
         Err(ProviderError::Malformed { host, detail }) => {
             assert_eq!(host, "<REDACTED>", "ولا يُعاد الرابط في الرسالة");
             assert!(detail.contains("مضيف"));
@@ -71,7 +71,10 @@ fn a_live_fetch_returns_evidence_with_correct_provenance() {
     let Some(url) = endpoint() else {
         panic!("EVMX_RPC_URL غير مضبوط")
     };
-    let p = LiveProvider::new(&url, ChainId::ETHEREUM).expect("مزوّد");
+    let p = LiveEndpoint::new(&url)
+        .expect("نقطة نهاية")
+        .verify(ChainId::ETHEREUM)
+        .expect("تحقّق الشبكة");
     let tx: B256 = SMALL_TX.parse().unwrap();
 
     let raw = p.fetch(tx).expect("إحضار حيّ");
@@ -94,9 +97,11 @@ fn the_live_limit_stops_the_read_rather_than_truncating() {
     let Some(url) = endpoint() else {
         panic!("EVMX_RPC_URL غير مضبوط")
     };
-    let p = LiveProvider::new(&url, ChainId::ETHEREUM)
-        .expect("مزوّد")
-        .with_max_payload_bytes(4096);
+    let p = LiveEndpoint::new(&url)
+        .expect("نقطة نهاية")
+        .with_max_payload_bytes(4096)
+        .verify(ChainId::ETHEREUM)
+        .expect("تحقّق الشبكة");
 
     match p.fetch(SMALL_TX.parse().unwrap()) {
         Err(ProviderError::TooLarge { bytes, limit }) => {
@@ -105,5 +110,30 @@ fn the_live_limit_stops_the_read_rather_than_truncating() {
             assert!(bytes.is_none() || bytes.unwrap() >= limit);
         }
         other => panic!("متوقَّع `TooLarge`، وُجد {other:?}"),
+    }
+}
+
+/// **وحارس الشبكة يُطلِق على عقدةٍ حقيقية.**
+///
+/// شاهدٌ موجب: نُعلن رقمًا لا تخدمه العقدة، فيجب أن تُرفض بـ`ChainMismatch`
+/// **لا** أن تُبنى. فبدون هذا يبقى الحارس فرعًا لم يُثبت أنه يعمل حيًّا.
+#[test]
+#[ignore = "يحتاج شبكة — EVMX_RPC_URL"]
+fn the_chain_guard_fires_against_a_real_node() {
+    let Some(url) = endpoint() else {
+        panic!("EVMX_RPC_URL غير مضبوط")
+    };
+    // 137 = Polygon. والرابط المضبوط لإيثيريوم لا يخدمها.
+    match LiveEndpoint::new(&url).expect("نقطة نهاية").verify(ChainId(137)) {
+        Err(ProviderError::ChainMismatch {
+            host,
+            declared,
+            actual,
+        }) => {
+            assert_eq!(declared, 137);
+            assert_ne!(actual, 137, "العقدة تخدم شبكةً أخرى — وهو المقصود");
+            assert!(!host.contains("://"), "المضيف وحده");
+        }
+        other => panic!("متوقَّع ChainMismatch، وُجد {other:?}"),
     }
 }

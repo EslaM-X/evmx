@@ -254,6 +254,16 @@ fn describe(e: &ProviderError) -> String {
         ProviderError::TooLarge { .. } => "PAYLOAD_TOO_LARGE".into(),
         ProviderError::HttpStatus { status, .. } => format!("HTTP_STATUS:{status}"),
         ProviderError::Unreachable { .. } => "SOURCE_UNREACHABLE".into(),
+
+        // **هويّة الشبكة** — وتُفصَل عن سائر الأعطال لأنها ليست تعذّرًا في
+        // الإحضار بل خطرَ إحضارٍ **ناجحٍ من الشبكة الخطأ**. والرقمان يُنشران:
+        // «اختلفت» بلا أرقام لا تُصحَّح بها إعدادات.
+        ProviderError::ChainMismatch {
+            declared, actual, ..
+        } => format!("CHAIN_MISMATCH:declared={declared},actual={actual}"),
+
+        // ولم تُقَس ≠ خالفت (`INV-2`).
+        ProviderError::ChainUnverifiable { .. } => "CHAIN_UNVERIFIABLE".into(),
     }
 }
 
