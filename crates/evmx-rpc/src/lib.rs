@@ -28,6 +28,17 @@
 
 use evmx_core::B256;
 
+mod envelope;
+pub use envelope::{RpcFailure, result_slice};
+
+mod replay;
+pub use replay::ReplayProvider;
+
+#[cfg(feature = "live")]
+mod live;
+#[cfg(feature = "live")]
+pub use live::LiveProvider;
+
 #[cfg(feature = "recorded")]
 mod recorded;
 #[cfg(feature = "recorded")]
@@ -139,8 +150,20 @@ pub enum ProviderError {
     Malformed { host: String, detail: String },
 
     /// تجاوز الحدّ. **يُرفض ولا يُقتطع.**
-    #[error("الحمولة {bytes} بايت تتجاوز الحدّ {limit} — تُرفض ولا تُقتطع")]
-    TooLarge { bytes: usize, limit: usize },
+    ///
+    /// و`bytes` **اختيارية**: المزوّد المسجَّل يعرف الحجم من الـmanifest،
+    /// والحيّ يوقف القراءة عند الحدّ فلا يعرف ما وراءه. فـ`None` تعني
+    /// «تجاوز، والمقدار غير مقيس» — لا تُملأ بالحدّ فيُدَّعى قياسٌ لم يقع.
+    #[error("الحمولة تتجاوز الحدّ {limit} — تُرفض ولا تُقتطع")]
+    TooLarge { bytes: Option<usize>, limit: usize },
+
+    /// **وُصِل إليه، ورفض** — برمز HTTP غير ناجح.
+    ///
+    /// ويُفصَل عن [`ProviderError::Unreachable`] عمدًا: `429` تعني «أعد
+    /// المحاولة لاحقًا»، و`404` تعني «الرابط خطأ»، وانقطاعُ الشبكة شيءٌ
+    /// ثالث. وطيُّها معًا يجعل المستهلك يخمّن أيَّها وقع.
+    #[error("{host} ردّ برمز {status}")]
+    HttpStatus { host: String, status: u16 },
 
     /// تعذّر الوصول أصلًا — شبكة، مهلة، قرص.
     #[error("تعذّر الوصول إلى {host}: {detail}")]

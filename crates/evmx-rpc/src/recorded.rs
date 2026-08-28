@@ -158,7 +158,7 @@ impl TraceProvider for RecordedProvider {
         let declared = entry.payload_bytes as usize;
         if declared > self.max_payload_bytes {
             return Err(ProviderError::TooLarge {
-                bytes: declared,
+                bytes: Some(declared),
                 limit: self.max_payload_bytes,
             });
         }

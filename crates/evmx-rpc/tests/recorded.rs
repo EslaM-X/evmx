@@ -89,7 +89,7 @@ fn an_oversized_payload_is_refused_never_truncated() {
     let p = provider().with_max_payload_bytes(1024);
     match p.fetch(KNOWN_TX.parse().unwrap()) {
         Err(ProviderError::TooLarge { bytes, limit }) => {
-            assert_eq!(bytes, KNOWN_PAYLOAD_BYTES);
+            assert_eq!(bytes, Some(KNOWN_PAYLOAD_BYTES), "المسجَّل يعرف حجمه");
             assert_eq!(limit, 1024);
         }
         other => panic!("متوقَّع `TooLarge`، وُجد {other:?}"),
@@ -107,7 +107,7 @@ fn the_default_limit_admits_every_recorded_fixture() {
         match p.fetch(tx) {
             Ok(_) => checked += 1,
             Err(ProviderError::TooLarge { bytes, limit }) => {
-                panic!("دليل مسجَّل يتجاوز الافتراضي: {bytes} > {limit}")
+                panic!("دليل مسجَّل يتجاوز الافتراضي: {bytes:?} > {limit}")
             }
             Err(e) => panic!("{tx}: {e}"),
         }

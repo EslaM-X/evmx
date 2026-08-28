@@ -252,6 +252,7 @@ fn describe(e: &ProviderError) -> String {
         ProviderError::TracingUnsupported { .. } => "TRACING_UNSUPPORTED".into(),
         ProviderError::Malformed { .. } => "MALFORMED_RESPONSE".into(),
         ProviderError::TooLarge { .. } => "PAYLOAD_TOO_LARGE".into(),
+        ProviderError::HttpStatus { status, .. } => format!("HTTP_STATUS:{status}"),
         ProviderError::Unreachable { .. } => "SOURCE_UNREACHABLE".into(),
     }
 }

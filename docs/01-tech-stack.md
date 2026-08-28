@@ -90,8 +90,20 @@ evmx-core
 
 evmx-rpc
   └── evmx-core
-  └── alloy-provider, alloy-rpc-client, alloy-transport-http,
-      alloy-rpc-types-eth, alloy-rpc-types-trace, tokio, serde_json, tracing
+  └── serde, serde_json, thiserror
+  └── ureq  (اختيارية: feature `live`)   ← عميل HTTP **حاجب**
+  └── flate2, sha2 (اختياريتان: feature `recorded`)
+
+  ← **`alloy-*` و`tokio` أُسقطت.** والسبب حدُّ الـcrate نفسه في `03 §2`:
+    ممنوع عليها **تفسير المحتوى**. و`alloy` يفسّر — يحوّل الردّ إلى أنواع
+    مطبوعة، فتُعاد تسلسلته ببايتات غير التي وصلت، فينهار الهاش وتنهار
+    إعادة الإنتاج التي بُنيت الطبقة لأجلها.
+    ونداءان JSON-RPC متتاليان لا يحتاجان وقت تشغيل غير متزامن. فلا `tokio`.
+
+evmx-api
+  └── evmx-analysis, evmx-rpc, serde_json
+  └── tiny_http   ← خادم HTTP **حاجب ورقيق**. مِحوَلٌ لا أكثر: يفكّ الطلب،
+                    ويستدعي المعالج القائم، ويكتب JSON. ولا منطق فيه.
 
 evmx-trace
   └── evmx-core, alloy-primitives, thiserror
@@ -117,6 +129,18 @@ evmx-cli
   └── الكل
   └── clap, tokio, tracing-subscriber, tracing-appender, anyhow
 ```
+
+### مبررات الأسطر المضافة (`Backend v0.2`)
+
+| التبعية | المكان | المبرر |
+|---|---|---|
+| `ureq` | `evmx-rpc` · feature `live` | عميل HTTP **متزامن**، يسلّم جسم الردّ نصًّا فتُحفظ البايتات كما وصلت. ولا يجرّ وقت تشغيل. |
+| `tiny_http` | `evmx-api` | خادم **حاجب ورقيق**، معزول عن النواة. والمنطق كله في المكتبة (`03 §2`). |
+| ~~`tokio`~~ | — | **لا تُضاف.** نداءان متتاليان لا يحتاجان تزامنًا. |
+| ~~`alloy-*`~~ | — | **لا تُضاف.** الطبقة تحتاج **دليلًا خامًا** لا تفسيرًا مطبوعًا، وإعادةُ التسلسل تكسر الهاش. |
+
+> والقاعدة أعلاه — «لا تعتمد crate كاملة لو محتاج primitive واحد» — تُطبَّق
+> هنا في الاتجاهين: تُضاف اثنتان، **وتُسقَط أربع** كانت مخطَّطة.
 
 **فحوص CI الملزمة:**
 - `cargo tree -i evmx-rpc` يجب ألا يظهر تحت `evmx-detectors`.

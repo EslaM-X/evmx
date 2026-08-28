@@ -1,0 +1,21 @@
+[package]
+name         = "evmx-api"
+description  = "مِحوَل HTTP رقيق فوق evmx-analysis — لا منطق فيه"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+
+[dependencies]
+evmx-analysis = { path = "../evmx-analysis" }
+evmx-rpc      = { path = "../evmx-rpc" }
+serde_json    = { workspace = true }
+
+# خادم HTTP **حاجب ورقيق**. المبرر في `docs/01 §3`: مِحوَلٌ لا أكثر —
+# يفكّ الطلب، ويستدعي المعالج القائم، ويكتب JSON. ولا منطق فيه.
+tiny_http = "0.12"
+
+[dev-dependencies]
+evmx-rpc  = { path = "../evmx-rpc", features = ["recorded"] }
+evmx-core = { path = "../evmx-core" }
