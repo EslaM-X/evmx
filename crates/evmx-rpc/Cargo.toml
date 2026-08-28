@@ -1,0 +1,37 @@
+[package]
+name         = "evmx-rpc"
+description  = "TraceProvider — إحضار الدليل الخام وتسجيل منشئه، بلا تفسير"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+
+[dependencies]
+# `docs/03 §2`: هذه الـcrate تُحضر الدليل وتسجّل منشأه. **ولا تفسّره ولا تبني
+# IR**. فلا `evmx-trace` هنا ولا `evmx-detectors`.
+evmx-core  = { path = "../evmx-core" }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+thiserror  = { workspace = true }
+
+# `docs/01 §3` يلزم بمبرر لكل سطر:
+#
+# `flate2` **اختيارية**، لا تدخل البناء الافتراضي. وسببها هو سببها في
+# `evmx-trace` حرفيًا: أدلة `S7` مخزَّنة `.gz` — 202 ميجابايت خامًا مقابل
+# 16 على القرص. ومزوّد المسجَّلات وحده يقرؤها.
+flate2 = { workspace = true, optional = true }
+
+# و`sha2` كذلك — والمبرر أن قيمة المسجَّلات في **إعادة الإنتاج**. ومزوّدٌ
+# يسلّم بايتات بلا إثبات أنها المسجَّلة يجعل تعديلًا صامتًا في دليل يُنتج
+# حكمًا مختلفًا بصمت. فالتحقق ينتقل من وقت الاختبار إلى وقت الاستعمال.
+sha2 = { workspace = true, optional = true }
+
+[features]
+default  = []
+# قارئ الأدلة المسجَّلة. مُطفأ افتراضيًا: مرفقٌ لإعادة الإنتاج والاختبار،
+# لا مسارُ إنتاج.
+recorded = ["dep:flate2", "dep:sha2"]
+
+[dev-dependencies]
+evmx-rpc = { path = ".", features = ["recorded"] }

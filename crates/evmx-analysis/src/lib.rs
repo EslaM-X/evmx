@@ -1,0 +1,205 @@
+//! # evmx-analysis
+//!
+//! تنسيق الشريحة الرأسية: **مزوّد ← IR ← detectors ← تقرير**.
+//!
+//! ```text
+//! TraceProvider ──► RawTrace ──► AccessTimeline ──► Detector ──► Report
+//! ```
+//!
+//! ## ما لا تفعله هذه الـcrate
+//!
+//! لا تضيف منطق كشف. `R1`..`R6` تبقى في `evmx-detectors` وحدها، وهذه الطبقة
+//! **تستدعي ولا تقرّر**.
+//!
+//! ولا تلمس الشبكة: تستقبل [`TraceProvider`] جاهزًا. فالاختبار يمرّر مزوّدًا
+//! مسجَّلًا، والإنتاج يمرّر حيًّا — والشفرة بينهما واحدة.
+//!
+//! ## والفشل مصنَّف لا مطوي
+//!
+//! ثلاث حالات متمايزة، ولا واحدة منها «لا نتيجة»:
+//!
+//! | | |
+//! |---|---|
+//! | [`Analysis::EvidenceUnavailable`] | الدليل لم يُجلَب |
+//! | [`Analysis::NotRepresentable`] | جُلِب، ولا يُبنى منه IR |
+//! | [`Analysis::Completed`] | بُني، ولكل detector حكمه |
+//!
+//! و[`Analysis::NotRepresentable`] ليست حالةً نادرة: **اثنتا عشرة** من سبع
+//! وعشرين حادثة موثَّقة في `B-5` تستعمل `CREATE`/`SELFDESTRUCT`، والمنتِج
+//! يتوقف عندها صراحةً (`F-h`). فطيُّها إلى «لا شيء» كذبٌ على نصف الحالات.
+
+#![forbid(unsafe_code)]
+
+pub mod report;
+// الحكم الجامع — **غير موصول بعد**. القاعدة قرارٌ منتَجيّ لم يُحسم، والوحدة
+// تحمل الخيارات وكلفة كلٍّ منها. راجع `summary.rs`.
+pub mod summary;
+
+use evmx_core::{Address, B256};
+use evmx_detectors::Detector;
+use evmx_detectors::reentrancy::{ReentrancyClassic, ReentrancyCrossFunction};
+use evmx_rpc::{ProviderError, RawSource, TraceProvider};
+use evmx_trace::timeline::{TimelineError, timeline_from_struct_logs};
+use report::{Verdict, verdict_of};
+
+/// حدُّ الخطوات الافتراضي.
+///
+/// أكبر دليل عندنا `134,031` خطوة (`9212-hypebears`). والحدّ فوقه بهامش،
+/// و[`TimelineError::StepLimitExceeded`] **خطأٌ لا بتر** — فالتجاوز يُعلَن
+/// ولا يُقتطع منه شيء.
+pub const DEFAULT_STEP_LIMIT: usize = 1_000_000;
+
+/// منشأ الدليل كما يظهر في التقرير.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SourceInfo {
+    pub method: &'static str,
+    /// المضيف وحده — لا رابط ولا مفتاح.
+    pub endpoint_host: String,
+    /// هل أُعيد الإنتاج من دليل محفوظ؟ يدخل التقرير صراحةً.
+    pub recorded: bool,
+}
+
+impl From<&RawSource> for SourceInfo {
+    fn from(s: &RawSource) -> Self {
+        Self {
+            method: s.method,
+            endpoint_host: s.endpoint_host.clone(),
+            recorded: s.recorded,
+        }
+    }
+}
+
+/// ما بُني من الأثر — أرقامٌ تصف الدليل لا تفسّره.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct EvidenceInfo {
+    pub steps: usize,
+    pub events: usize,
+}
+
+/// تقريرُ تحليلٍ اكتمل.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Report {
+    pub tx: String,
+    pub source: SourceInfo,
+    pub evidence: EvidenceInfo,
+    pub verdicts: Vec<Verdict>,
+}
+
+/// حصيلةُ التحليل — **ثلاثية عند الجذر أيضًا**.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Analysis {
+    Completed(Report),
+    /// الدليل لم يُجلَب — والسبب مصنَّف من طبقة الإحضار.
+    EvidenceUnavailable {
+        tx: String,
+        reason: String,
+    },
+    /// جُلِب ولم يُبنَ منه IR. `CREATE`/`SELFDESTRUCT` أشهر أسبابه.
+    NotRepresentable {
+        tx: String,
+        source: SourceInfo,
+        reason: String,
+    },
+}
+
+/// الـdetectors المشغَّلة افتراضيًا.
+fn detectors() -> Vec<Box<dyn Detector>> {
+    vec![
+        Box::new(ReentrancyClassic),
+        Box::new(ReentrancyCrossFunction),
+    ]
+}
+
+/// يُخرج عنوان الجذر من كائن المعاملة.
+///
+/// ومعاملةُ **إنشاء عقد** (`to = null`) ليست عطبًا: هي حالةٌ لا جذرَ لها في
+/// نموذجنا، فتُصنَّف `NotRepresentable` لا تُبتَر.
+fn root_address(transaction: &str) -> Result<Address, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(transaction).map_err(|e| format!("كائن المعاملة غير مقروء: {e}"))?;
+    match v.get("to").and_then(serde_json::Value::as_str) {
+        Some(to) => to
+            .parse::<Address>()
+            .map_err(|e| format!("عنوان `to` غير صالح: {e}")),
+        None => Err("معاملة إنشاء عقد (`to = null`) — لا جذر لها في هذا النموذج".to_owned()),
+    }
+}
+
+/// الشريحة كاملة: إحضارٌ، فبناءٌ، فأحكام.
+pub fn analyze<P: TraceProvider>(provider: &P, tx: B256) -> Analysis {
+    analyze_with_limit(provider, tx, DEFAULT_STEP_LIMIT)
+}
+
+/// وبحدِّ خطوات صريح.
+pub fn analyze_with_limit<P: TraceProvider>(provider: &P, tx: B256, step_limit: usize) -> Analysis {
+    let hash = format!("{tx:?}");
+
+    let raw = match provider.fetch(tx) {
+        Ok(raw) => raw,
+        Err(e) => {
+            return Analysis::EvidenceUnavailable {
+                tx: hash,
+                reason: describe(&e),
+            };
+        }
+    };
+    let source = SourceInfo::from(&raw.provenance);
+
+    let root = match root_address(&raw.transaction) {
+        Ok(a) => a,
+        Err(reason) => {
+            return Analysis::NotRepresentable {
+                tx: hash,
+                source,
+                reason,
+            };
+        }
+    };
+
+    let timeline = match timeline_from_struct_logs(&raw.payload, root, step_limit) {
+        Ok(t) => t,
+        Err(e) => {
+            return Analysis::NotRepresentable {
+                tx: hash,
+                source,
+                reason: describe_timeline(&e),
+            };
+        }
+    };
+
+    let verdicts = detectors()
+        .iter()
+        .map(|d| verdict_of(d.id(), &d.run(&timeline)))
+        .collect();
+
+    Analysis::Completed(Report {
+        tx: hash,
+        source,
+        evidence: EvidenceInfo {
+            steps: timeline.steps,
+            events: timeline.events.len(),
+        },
+        verdicts,
+    })
+}
+
+/// أسبابٌ **مسمّاة** لا رسائل حرة — بمطابقة شاملة.
+fn describe(e: &ProviderError) -> String {
+    match e {
+        ProviderError::TransactionNotFound { .. } => "TRANSACTION_NOT_FOUND".into(),
+        ProviderError::TracingUnsupported { .. } => "TRACING_UNSUPPORTED".into(),
+        ProviderError::Malformed { .. } => "MALFORMED_RESPONSE".into(),
+        ProviderError::TooLarge { .. } => "PAYLOAD_TOO_LARGE".into(),
+        ProviderError::Unreachable { .. } => "SOURCE_UNREACHABLE".into(),
+    }
+}
+
+fn describe_timeline(e: &TimelineError) -> String {
+    match e {
+        TimelineError::UnsupportedFrameOp { op, .. } => format!("UNSUPPORTED_FRAME_OP:{op}"),
+        TimelineError::SelfDestruct { .. } => "SELFDESTRUCT".into(),
+        TimelineError::StepLimitExceeded { .. } => "STEP_LIMIT_EXCEEDED".into(),
+        other => format!("MALFORMED_TRACE:{other}"),
+    }
+}

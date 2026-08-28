@@ -1,9 +1,21 @@
 [workspace]
 resolver = "3"
-members = ["crates/evmx-core", "crates/evmx-detectors", "crates/evmx-state", "crates/evmx-trace"]
+members = [
+    "crates/evmx-core",
+    "crates/evmx-detectors",
+    "crates/evmx-analysis",
+    "crates/evmx-rpc",
+    "crates/evmx-state",
+    "crates/evmx-trace",
+]
 
-# الـcrates الثلاث الباقية (rpc / proof / cli) غير موجودة عمدًا.
-# تُضاف عند الحاجة الفعلية لا قبلها — docs/03 §2.
+# `evmx-rpc` أُضيفت عند الحاجة الفعلية: أول شريحة رأسية للـbackend.
+# و`evmx-analysis` تنسّق الشريحة: مزوّد ← IR ← detectors ← تقرير.
+# وهي **خارج القائمة الموثَّقة** في docs/03 §2 — التي لا تُسمّي بيتًا للتنسيق:
+# `evmx-proof` للـwitness، و`evmx-cli` للعرض البشري. والقاعدة نفسها تجيزها:
+# «تُضاف عند الحاجة الفعلية لا قبلها».
+#
+# و`evmx-proof` و`evmx-cli` لا تزالان غير موجودتين عمدًا.
 
 [workspace.package]
 version      = "0.1.0"

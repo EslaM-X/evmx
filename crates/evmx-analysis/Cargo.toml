@@ -1,0 +1,20 @@
+[package]
+name         = "evmx-analysis"
+description  = "تنسيق الشريحة: مزوّد ← IR ← detectors ← تقرير قابل للتسلسل"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+
+[dependencies]
+evmx-core      = { path = "../evmx-core" }
+evmx-rpc       = { path = "../evmx-rpc" }
+evmx-trace     = { path = "../evmx-trace" }
+evmx-detectors = { path = "../evmx-detectors" }
+serde          = { workspace = true }
+serde_json     = { workspace = true }
+thiserror      = { workspace = true }
+
+[dev-dependencies]
+evmx-rpc = { path = "../evmx-rpc", features = ["recorded"] }

@@ -816,6 +816,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
+name = "evmx-analysis"
+version = "0.1.0"
+dependencies = [
+ "evmx-core",
+ "evmx-detectors",
+ "evmx-rpc",
+ "evmx-trace",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "evmx-core"
 version = "0.1.0"
 dependencies = [
@@ -833,6 +846,19 @@ dependencies = [
  "evmx-trace",
  "flate2",
  "serde_json",
+]
+
+[[package]]
+name = "evmx-rpc"
+version = "0.1.0"
+dependencies = [
+ "evmx-core",
+ "evmx-rpc",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]
