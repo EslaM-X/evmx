@@ -264,6 +264,12 @@ fn describe(e: &ProviderError) -> String {
 
         // ولم تُقَس ≠ خالفت (`INV-2`).
         ProviderError::ChainUnverifiable { .. } => "CHAIN_UNVERIFIABLE".into(),
+
+        // **قدرة المزوّد** — ثلاث حالات لا واحدة، لأن كلًّا منها يستدعي
+        // فعلًا مختلفًا: غيّر المزوّد · غيّر الخطة · هذا المزوّد لا يصلح.
+        // وطيُّها في «ردٌّ غير مقروء» يترك المستهلك بلا خطوة تالية.
+        ProviderError::AccessDenied { code, .. } => format!("ACCESS_DENIED:code={code}"),
+        ProviderError::TracerUnsupported { .. } => "TRACER_UNSUPPORTED".into(),
     }
 }
 

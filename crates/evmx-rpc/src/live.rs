@@ -203,17 +203,32 @@ impl LiveEndpoint {
                 host: self.host.clone(),
                 detail: "ردٌّ بلا حقل result".to_owned(),
             }),
-            // `-32601` = الطريقة غير موجودة. وهو المزوّد الذي لا يخدم التتبّع.
-            Err(RpcFailure::RpcError { code: -32601, .. }) => {
-                Err(ProviderError::TracingUnsupported {
-                    host: self.host.clone(),
-                    method,
+            Err(RpcFailure::RpcError { code, message }) => {
+                // تصنيف الخطأ = f(code, message) — القاعدة التي أرستها
+                // تقييمات المزوّدين، وتعيش الآن في `refusal.rs`.
+                let detail = crate::sanitize(&message);
+                Err(match crate::classify(code, &message) {
+                    crate::Refusal::MethodUnavailable => ProviderError::TracingUnsupported {
+                        host: self.host.clone(),
+                        method,
+                    },
+                    crate::Refusal::AccessDenied => ProviderError::AccessDenied {
+                        host: self.host.clone(),
+                        method,
+                        code,
+                        detail,
+                    },
+                    crate::Refusal::TracerUnsupported => ProviderError::TracerUnsupported {
+                        host: self.host.clone(),
+                        method,
+                        detail,
+                    },
+                    crate::Refusal::Unclassified => ProviderError::Malformed {
+                        host: self.host.clone(),
+                        detail: format!("خطأ JSON-RPC {code}: {detail}"),
+                    },
                 })
             }
-            Err(RpcFailure::RpcError { code, message }) => Err(ProviderError::Malformed {
-                host: self.host.clone(),
-                detail: format!("خطأ JSON-RPC {code}: {message}"),
-            }),
         }
     }
 }

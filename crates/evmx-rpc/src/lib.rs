@@ -34,6 +34,9 @@ pub use envelope::{RpcFailure, result_slice};
 mod replay;
 pub use replay::ReplayProvider;
 
+mod refusal;
+pub use refusal::{Refusal, classify, sanitize};
+
 mod chain;
 // المنطق **عامّ لا داخليّ**: هويّة الشبكة جزءٌ من عقد هذه الـcrate
 // (المنشأ)، ولا معنى لإخفاء الفحص الذي يقوم عليه. وإبقاؤه داخليًّا كان
@@ -193,6 +196,31 @@ pub enum ProviderError {
         host: String,
         declared: u64,
         actual: u64,
+    },
+
+    /// **وُصِل إليه، وفهم الطلب، ومنع** — بمفتاحٍ أو خطةٍ لا تسمح.
+    ///
+    /// ويُفصَل عن [`ProviderError::TracingUnsupported`]: ذاك يعني «لا يخدم
+    /// الطريقة»، وهذا يعني «يخدمها ولستَ مخوَّلًا». والفرق هو الفرق بين
+    /// «غيّر المزوّد» و«غيّر الخطة» — وهو ما يحتاجه مستهلكٌ يدفع.
+    #[error("{host} لا يسمح لهذا المفتاح باستدعاء {method} (رمز {code})")]
+    AccessDenied {
+        host: String,
+        method: &'static str,
+        code: i64,
+        detail: String,
+    },
+
+    /// **يخدم الطريقة، ويرفض هذا الـtracer.**
+    ///
+    /// ولا تُصلحه ترقيةُ خطة: المزوّد لا يشغّل الـstruct logger لأحد. وهو
+    /// **مقيس**: من ثلاث عشرة نقطة نهاية مجانية على ست شبكات، لم تخدم واحدة
+    /// الـstruct logs التي يستهلكها هذا المحرّك.
+    #[error("{host} يخدم {method} ولا يقبل هذا الـtracer")]
+    TracerUnsupported {
+        host: String,
+        method: &'static str,
+        detail: String,
     },
 
     /// **لم تُقَس شبكة العقدة** — لا أنها خالفت.

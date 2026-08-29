@@ -77,7 +77,7 @@ impl ReplayProvider {
         self.entries.is_empty()
     }
 
-    fn extract(&self, envelope: &str) -> Result<String, ProviderError> {
+    fn extract(&self, method: &'static str, envelope: &str) -> Result<String, ProviderError> {
         match result_slice(envelope) {
             Ok(slice) => Ok(slice.to_owned()),
             Err(RpcFailure::NotJson(detail)) => Err(ProviderError::Malformed {
@@ -88,10 +88,32 @@ impl ReplayProvider {
                 host: self.host.clone(),
                 detail: "ردٌّ بلا حقل result".to_owned(),
             }),
-            Err(RpcFailure::RpcError { code, message }) => Err(ProviderError::Malformed {
-                host: self.host.clone(),
-                detail: format!("خطأ JSON-RPC {code}: {message}"),
-            }),
+            Err(RpcFailure::RpcError { code, message }) => {
+                // تصنيف الخطأ = f(code, message) — القاعدة التي أرستها
+                // تقييمات المزوّدين، وتعيش الآن في `refusal.rs`.
+                let detail = crate::sanitize(&message);
+                Err(match crate::classify(code, &message) {
+                    crate::Refusal::MethodUnavailable => ProviderError::TracingUnsupported {
+                        host: self.host.clone(),
+                        method,
+                    },
+                    crate::Refusal::AccessDenied => ProviderError::AccessDenied {
+                        host: self.host.clone(),
+                        method,
+                        code,
+                        detail,
+                    },
+                    crate::Refusal::TracerUnsupported => ProviderError::TracerUnsupported {
+                        host: self.host.clone(),
+                        method,
+                        detail,
+                    },
+                    crate::Refusal::Unclassified => ProviderError::Malformed {
+                        host: self.host.clone(),
+                        detail: format!("خطأ JSON-RPC {code}: {detail}"),
+                    },
+                })
+            }
         }
     }
 }
@@ -106,8 +128,8 @@ impl TraceProvider for ReplayProvider {
             return Err(ProviderError::TransactionNotFound { tx });
         };
 
-        let transaction = self.extract(&entry.transaction)?;
-        let payload = self.extract(&entry.trace)?;
+        let transaction = self.extract("eth_getTransactionByHash", &entry.transaction)?;
+        let payload = self.extract("debug_traceTransaction", &entry.trace)?;
 
         if payload.len() > self.max_payload_bytes {
             return Err(ProviderError::TooLarge {

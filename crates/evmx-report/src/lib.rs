@@ -87,23 +87,33 @@ pub fn overall(analysis: &Analysis, lang: Lang) -> Plain {
     match analysis {
         Analysis::Completed(r) => headline(r, lang),
 
-        Analysis::EvidenceUnavailable { reason, .. } => Plain {
-            title: say(
-                "The evidence could not be retrieved",
-                "لم نتمكّن من إحضار الدليل",
-            ),
-            body: say(
-                &format!(
-                    "The execution trace never arrived, so there is no verdict — neither \
-                     positive nor negative. Recorded cause: {reason}."
+        // **Provider capability is its own story, not a generic failure.**
+        //
+        // Measured across thirteen free endpoints on six networks: none served
+        // the per-step struct logs this engine consumes. So "we could not fetch
+        // it" is the single most likely thing a new user will hit — and the
+        // report has to tell them what to do about it, by name.
+        Analysis::EvidenceUnavailable { reason, .. } => {
+            let (what, next) = provider_guidance(reason, lang);
+            Plain {
+                title: say(
+                    "The evidence could not be retrieved",
+                    "لم نتمكّن من إحضار الدليل",
                 ),
-                &format!(
-                    "لم يصل أثر المعاملة، فلا حكم — لا بالإيجاب ولا بالسلب. السبب المسجَّل: \
-                     {reason}."
+                body: format!(
+                    "{what}
+
+{}
+
+{next}",
+                    say(
+                        "**No verdict follows from this** — neither positive nor negative. The engine did not see the transaction.",
+                        "**ولا يترتّب على هذا حكم** — لا بالإيجاب ولا بالسلب. لم تر الأداة المعاملة أصلًا.",
+                    )
                 ),
-            ),
-            tone: Tone::Unknown,
-        },
+                tone: Tone::Unknown,
+            }
+        }
 
         Analysis::InvalidRequest { reason } => Plain {
             title: say("The request itself is not valid", "الطلب نفسه غير صالح"),
@@ -131,6 +141,79 @@ pub fn overall(analysis: &Analysis, lang: Lang) -> Plain {
             ),
             tone: Tone::Unknown,
         },
+    }
+}
+
+/// Turns a named fetch failure into what happened and what to do next.
+///
+/// The codes come from `evmx_analysis::describe`, which in turn comes from the
+/// classifier in `evmx-rpc`. Nothing is guessed here: an unrecognised code is
+/// reported as itself rather than dressed up in a sentence we cannot support.
+fn provider_guidance(reason: &str, lang: Lang) -> (String, String) {
+    let say = |en: &str, ar: &str| match lang {
+        Lang::En => en.to_owned(),
+        Lang::Ar => ar.to_owned(),
+    };
+    let head = reason.split(':').next().unwrap_or(reason);
+
+    match head {
+        "TRACING_UNSUPPORTED" => (
+            say(
+                "The trace provider does not serve the tracing method this engine needs.",
+                "المزوّد لا يخدم طريقة التتبّع التي يحتاجها المحرّك.",
+            ),
+            say(
+                "**Next:** use a node that exposes `debug_traceTransaction` with the default struct logger. Most public endpoints do not.",
+                "**الخطوة التالية:** استعمل عقدة تعرض `debug_traceTransaction` بالـstruct logger الافتراضي. ومعظم العقد العامة لا تفعل.",
+            ),
+        ),
+        "ACCESS_DENIED" => (
+            say(
+                "The provider serves the tracing method, but this key or plan may not call it.",
+                "المزوّد يخدم الطريقة، لكن هذا المفتاح أو هذه الخطة ممنوعة منها.",
+            ),
+            say(
+                "**Next:** this is an entitlement, not a capability — a plan change or a different key resolves it, without changing provider.",
+                "**الخطوة التالية:** هذا تخويلٌ لا قدرة — تُحلّ بترقية خطة أو مفتاحٍ آخر، بلا تغيير المزوّد.",
+            ),
+        ),
+        "TRACER_UNSUPPORTED" => (
+            say(
+                "The provider serves the method but refuses the tracer this engine requires. It offers `callTracer` and `prestateTracer` instead, which do not carry per-step storage reads and writes.",
+                "المزوّد يخدم الطريقة ويرفض الـtracer الذي يحتاجه المحرّك. ويعرض `callTracer` و`prestateTracer` بدلًا منه، وهما لا يحملان قراءات التخزين وكتاباته خطوةً بخطوة.",
+            ),
+            say(
+                "**Next:** no plan change fixes this — the provider will not run the struct logger at all. A different tracing provider is required.",
+                "**الخطوة التالية:** لا تُصلحه ترقية خطة — المزوّد لا يشغّل الـstruct logger لأحد. المطلوب مزوّد تتبّع آخر.",
+            ),
+        ),
+        "TRANSACTION_NOT_FOUND" => (
+            say(
+                "The provider does not have this transaction.",
+                "المزوّد لا يملك هذه المعاملة.",
+            ),
+            say(
+                "**Next:** check the hash and the network, or use an archive node if the transaction is old.",
+                "**الخطوة التالية:** تحقّق من الهاش والشبكة، أو استعمل عقدة أرشيفية إن كانت المعاملة قديمة.",
+            ),
+        ),
+        "PAYLOAD_TOO_LARGE" => (
+            say(
+                "The trace exceeds the size this engine will accept. It is refused whole rather than truncated.",
+                "الأثر يتجاوز الحدّ الذي تقبله الأداة. ويُرفض كاملًا بدل أن يُقتطع.",
+            ),
+            say(
+                "**Next:** a truncated trace yields a confident wrong answer, so the limit is deliberate. Raise it only with the memory to match.",
+                "**الخطوة التالية:** الأثر المبتور يُنتج جوابًا واثقًا وخاطئًا، فالحدّ مقصود. ولا يُرفع إلا بذاكرةٍ تكفيه.",
+            ),
+        ),
+        other => (
+            say(
+                &format!("Fetching the evidence failed. Recorded cause: {other}."),
+                &format!("تعذّر إحضار الدليل. السبب المسجَّل: {other}."),
+            ),
+            String::new(),
+        ),
     }
 }
 
@@ -195,4 +278,85 @@ pub(crate) fn census(r: &Report) -> (usize, usize, usize) {
         }
     }
     c
+}
+
+// ═══════════════════════ Provider capability, told plainly
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The named causes a fetch failure can carry, and whether each is
+    /// something the reader can act on.
+    const CAUSES: [&str; 5] = [
+        "TRACING_UNSUPPORTED",
+        "ACCESS_DENIED:code=-32053",
+        "TRACER_UNSUPPORTED",
+        "TRANSACTION_NOT_FOUND",
+        "PAYLOAD_TOO_LARGE",
+    ];
+
+    /// **Every known refusal tells the reader what to do next.**
+    ///
+    /// This is the whole point of the taxonomy: a commercial consumer that
+    /// reads "malformed response" has nowhere to go. One that reads "this key
+    /// may not call the method" knows to change the plan.
+    #[test]
+    fn every_named_cause_carries_a_next_step() {
+        for lang in [Lang::En, Lang::Ar] {
+            for cause in CAUSES {
+                let (what, next) = provider_guidance(cause, lang);
+                assert!(!what.is_empty(), "{cause}: no explanation");
+                assert!(
+                    next.contains("Next:") || next.contains("الخطوة التالية"),
+                    "{cause} ({lang:?}): no next step — {next}"
+                );
+            }
+        }
+    }
+
+    /// **And the three provider states are told apart, not merged.**
+    ///
+    /// Each implies a different action, so each must read differently. A
+    /// consumer who cannot tell "change plan" from "change provider" has been
+    /// given nothing.
+    #[test]
+    fn the_three_provider_states_read_differently() {
+        let g = |c: &str| provider_guidance(c, Lang::En);
+        let (unsupported, _) = g("TRACING_UNSUPPORTED");
+        let (denied, denied_next) = g("ACCESS_DENIED:code=-32053");
+        let (tracer, tracer_next) = g("TRACER_UNSUPPORTED");
+
+        assert_ne!(unsupported, denied);
+        assert_ne!(denied, tracer);
+        assert_ne!(unsupported, tracer);
+
+        // Access denial points at the plan; tracer refusal points past it.
+        assert!(denied_next.to_lowercase().contains("plan"), "{denied_next}");
+        assert!(
+            tracer_next.to_lowercase().contains("no plan change"),
+            "a tracer refusal must not be read as an upgrade prompt: {tracer_next}"
+        );
+    }
+
+    /// **An unrecognised cause is reported as itself, never dressed up.**
+    #[test]
+    fn an_unknown_cause_is_not_invented() {
+        let (what, next) = provider_guidance("SOMETHING_NEW", Lang::En);
+        assert!(what.contains("SOMETHING_NEW"), "{what}");
+        assert!(next.is_empty(), "no advice we cannot support: {next}");
+    }
+
+    /// And the failure page renders the guidance for a real cause.
+    #[test]
+    fn the_failure_page_carries_the_guidance() {
+        let a = Analysis::EvidenceUnavailable {
+            tx: format!("0x{}", "11".repeat(32)),
+            reason: "TRACER_UNSUPPORTED".to_owned(),
+        };
+        let html = render_html(&a, Lang::En);
+        assert!(html.contains("refuses the tracer"), "{html:.400}");
+        assert!(html.contains("No verdict follows from this"));
+        assert_eq!(overall(&a, Lang::En).tone, Tone::Unknown);
+    }
 }
