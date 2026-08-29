@@ -35,6 +35,10 @@ mod replay;
 pub use replay::ReplayProvider;
 
 mod chain;
+// المنطق **عامّ لا داخليّ**: هويّة الشبكة جزءٌ من عقد هذه الـcrate
+// (المنشأ)، ولا معنى لإخفاء الفحص الذي يقوم عليه. وإبقاؤه داخليًّا كان
+// يجعله شفرةً ميتة في البناء الافتراضي — أي حارسًا لا يستدعيه شيء.
+pub use chain::{chain_verdict, parse_chain_id};
 #[cfg(feature = "live")]
 mod live;
 #[cfg(feature = "live")]

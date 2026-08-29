@@ -26,7 +26,7 @@ use crate::{ChainId, ProviderError};
 /// والحالات ثلاث لا اثنتان (`INV-2`): عقدةٌ لا تجيب عن شبكتها إجابةً مفهومة
 /// **ليست مطابِقة ولا مخالِفة** — هي مجهولة، وتُرفض بسببٍ يسمّي ما جُهل بدل
 /// أن يُفترض التطابق صمتًا.
-pub(crate) fn chain_verdict(
+pub fn chain_verdict(
     declared: ChainId,
     slice: &str,
     host: &str,
@@ -51,7 +51,7 @@ pub(crate) fn chain_verdict(
 ///
 /// و`None` تعني **لم نفهم**، لا «صفر»: رقمُ شبكةٍ مُخترَع أسوأ من الاعتراف
 /// بالجهل، إذ يوسم دليلًا بشبكةٍ لم تُقَس.
-pub(crate) fn parse_chain_id(slice: &str) -> Option<ChainId> {
+pub fn parse_chain_id(slice: &str) -> Option<ChainId> {
     let text = slice.trim().trim_matches('"').trim();
     let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))?;
     (!digits.is_empty())
