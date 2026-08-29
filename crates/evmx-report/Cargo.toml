@@ -14,4 +14,5 @@ evmx-analysis = { path = "../evmx-analysis" }
 
 [dev-dependencies]
 evmx-rpc  = { path = "../evmx-rpc", features = ["recorded"] }
-evmx-core = { path = "../evmx-core" }
+evmx-core  = { path = "../evmx-core" }
+serde_json = { workspace = true }

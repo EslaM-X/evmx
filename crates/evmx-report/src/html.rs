@@ -167,7 +167,10 @@ fn completed(r: &Report, lang: Lang) -> String {
     <div><dt>{l_chain}</dt><dd>{chain} <span class="dim">({chain_id})</span></dd></div>
     <div><dt>{l_src}</dt><dd>{host} <span class="dim">· {origin}</span></dd></div>
     <div><dt>{l_size}</dt><dd>{steps} {u_steps} · {events} {u_events}</dd></div>
+    <div><dt>{l_shape}</dt><dd>{frames} {u_frames} · {u_depth} {depth} · {contracts} {u_contracts}</dd></div>
+    <div><dt>{l_state}</dt><dd>{reads} {u_reads} · {writes} {u_writes}</dd></div>
   </dl>
+  <p class="note">{shape_note}</p>
 </section>
 
 <section class="tally">
@@ -202,6 +205,23 @@ fn completed(r: &Report, lang: Lang) -> String {
         },
         steps = r.evidence.steps,
         events = r.evidence.events,
+        l_shape = t(lang, "Call structure", "بنية النداءات"),
+        l_state = t(lang, "State access", "الوصول للحالة"),
+        frames = r.evidence.frames,
+        u_frames = t(lang, "frames", "إطارًا"),
+        u_depth = t(lang, "max depth", "أقصى عمق"),
+        depth = r.evidence.max_depth,
+        contracts = r.evidence.contracts,
+        u_contracts = t(lang, "contracts touched", "عقدًا لُمس"),
+        reads = r.evidence.storage_reads,
+        u_reads = t(lang, "storage reads", "قراءة تخزين"),
+        writes = r.evidence.storage_writes,
+        u_writes = t(lang, "storage writes", "كتابة تخزين"),
+        shape_note = t(
+            lang,
+            "Measured facts about the transaction, independent of any verdict. They are here              so that a report finding nothing still tells you what the transaction did.",
+            "وقائع مقيسة عن المعاملة، مستقلة عن أي حكم. وهي هنا حتى يبقى التقرير الذي لم يجد              شيئًا مُخبرًا بما فعلته المعاملة."
+        ),
         h_tally = t(lang, "Outcome", "الحصيلة"),
         c_flag = t(lang, "structure observed", "بنيةٌ مرصودة"),
         c_clear = t(lang, "ruled out on grounds", "نُفيت بسند"),

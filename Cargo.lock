@@ -885,6 +885,7 @@ dependencies = [
  "evmx-analysis",
  "evmx-core",
  "evmx-rpc",
+ "serde_json",
 ]
 
 [[package]]

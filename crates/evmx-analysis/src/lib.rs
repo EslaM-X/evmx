@@ -75,11 +75,27 @@ impl From<&RawSource> for SourceInfo {
     }
 }
 
-/// ما بُني من الأثر — أرقامٌ تصف الدليل لا تفسّره.
+/// ما بُني من الأثر — **أرقامٌ تصف الدليل ولا تفسّره**.
+///
+/// # ولماذا شكلُ المعاملة جزءٌ من التقرير
+///
+/// حكمٌ سلبيّ أو غير محسوم يترك القارئ بلا شيء إن لم يُرِه المعاملة نفسها.
+/// فهذه الأرقام **وقائع مقيسة لا استنتاجات**: كم إطارًا، وكم عمقًا، وكم عقدًا
+/// لُمس، وكم قراءةً وكتابة. وهي ما يجعل تقرير «لم أحسم» صالحًا للعمل عليه
+/// بدل أن يكون اعتذارًا.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct EvidenceInfo {
     pub steps: usize,
     pub events: usize,
+    /// أطر النداء المرصودة. و**لا تساوي عدد أكواد `CALL`**: نداءُ precompile
+    /// لا يُنتج إطارًا، وهو سلوكٌ مقيس لا نقص.
+    pub frames: usize,
+    /// أقصى تداخل بلغه التنفيذ.
+    pub max_depth: usize,
+    /// العقود التي لُمس تخزينها أو نودِيت.
+    pub contracts: usize,
+    pub storage_reads: usize,
+    pub storage_writes: usize,
 }
 
 /// تقريرُ تحليلٍ اكتمل.
@@ -236,13 +252,50 @@ pub fn analyze_with<P: TraceProvider>(
     Analysis::Completed(Report {
         tx: hash,
         source,
-        evidence: EvidenceInfo {
-            steps: timeline.steps,
-            events: timeline.events.len(),
-        },
+        evidence: evidence_info(&timeline),
         verdicts,
         summary,
     })
+}
+
+/// وقائعُ شكل المعاملة — مقيسة من الخط الزمني، بلا تفسير.
+fn evidence_info(t: &evmx_trace::timeline::AccessTimeline) -> EvidenceInfo {
+    use evmx_trace::timeline::AccessKind;
+    use std::collections::BTreeSet;
+
+    let (mut frames, mut reads, mut writes) = (0usize, 0usize, 0usize);
+    let (mut depth, mut max_depth) = (0usize, 0usize);
+    let mut contracts = BTreeSet::new();
+
+    for e in &t.events {
+        match &e.kind {
+            AccessKind::CallEnter { to, .. } => {
+                frames += 1;
+                depth += 1;
+                max_depth = max_depth.max(depth);
+                contracts.insert(*to);
+            }
+            AccessKind::CallExit { .. } => depth = depth.saturating_sub(1),
+            AccessKind::SLoad { addr, .. } => {
+                reads += 1;
+                contracts.insert(*addr);
+            }
+            AccessKind::SStore { addr, .. } => {
+                writes += 1;
+                contracts.insert(*addr);
+            }
+        }
+    }
+
+    EvidenceInfo {
+        steps: t.steps,
+        events: t.events.len(),
+        frames,
+        max_depth,
+        contracts: contracts.len(),
+        storage_reads: reads,
+        storage_writes: writes,
+    }
 }
 
 /// أسبابٌ **مسمّاة** لا رسائل حرة — بمطابقة شاملة.
