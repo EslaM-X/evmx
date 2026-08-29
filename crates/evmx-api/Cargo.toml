@@ -17,6 +17,17 @@ serde_json    = { workspace = true }
 # يفكّ الطلب، ويستدعي المعالج القائم، ويكتب JSON. ولا منطق فيه.
 tiny_http = "0.12"
 
+# The demo server is opt-in: it pulls in the recorded-evidence reader
+# (flate2, sha2), which no library consumer needs. Gating it keeps the
+# adapter lean for anyone embedding it.
+[features]
+demo = ["evmx-rpc/recorded"]
+
+[[bin]]
+name             = "evmx-demo"
+path             = "src/main.rs"
+required-features = ["demo"]
+
 [dev-dependencies]
 evmx-rpc  = { path = "../evmx-rpc", features = ["recorded"] }
 evmx-core = { path = "../evmx-core" }
