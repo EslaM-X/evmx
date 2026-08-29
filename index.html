@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVMX — Evidence-backed EVM Transaction Forensics</title>
+<meta name="description" content="EVMX: an evidence-backed EVM transaction forensics engine. Verdicts you can check — named patterns, trace evidence, and an explicit INCONCLUSIVE instead of a false certainty. Ethereum + Arbitrum One.">
+<style>
+  :root{
+    --bg:#0d1117; --fg:#e6edf3; --muted:#8b949e; --accent:#58a6ff;
+    --card:#161b22; --border:#30363d; --green:#3fb950; --amber:#d29922;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:860px;margin:0 auto;padding:56px 24px 80px}
+  .badge-row{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0}
+  .badge-row img{height:22px}
+  h1{font-size:40px;margin:0 0 4px;letter-spacing:-.5px}
+  .tag{color:var(--muted);font-size:18px;margin:0 0 8px}
+  hr{border:none;border-top:1px solid var(--border);margin:32px 0}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:20px 24px;margin:16px 0}
+  h2{font-size:20px;margin:28px 0 8px}
+  code,.code{background:#161b22;border:1px solid var(--border);border-radius:6px;padding:2px 6px;font-size:.92em}
+  .pill{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:2px 12px;font-size:14px;margin:0 8px 8px 0;color:var(--fg)}
+  .outcome{font-weight:600}
+  .o1{color:var(--amber)}.o2{color:var(--muted)}.o3{color:var(--green)}
+  ul{padding-left:20px}
+  footer{color:var(--muted);font-size:14px;text-align:center;margin-top:48px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>EVMX</h1>
+  <p class="tag">Evidence-backed EVM transaction forensics with honest uncertainty.</p>
+
+  <div class="badge-row">
+    <a href="https://github.com/EslaM-X/evmx/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/EslaM-X/evmx/actions/workflows/ci.yml/badge.svg"></a>
+    <a href="https://github.com/EslaM-X/evmx/releases"><img alt="Release" src="https://img.shields.io/github/v/release/EslaM-X/evmx"></a>
+    <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0%20%7C%20MIT-green"></a>
+    <a href="rust-toolchain.toml"><img alt="Rust" src="https://img.shields.io/badge/rust-1.97.1-000000?logo=rust&logoColor=white"></a>
+    <a href="docs/24-multi-network-arbitrum.md"><img alt="Networks" src="https://img.shields.io/badge/networks-Ethereum%20%7C%20Arbitrum%20One-6f42c1"></a>
+  </div>
+
+  <p>Give EVMX a transaction hash and get a verdict <strong>you can check</strong> — not a score,
+  not a confidence percentage: a named pattern, the five pieces of trace evidence that
+  establish it, and their exact positions in the execution trace.</p>
+
+  <blockquote class="card">“We do not know” is never collapsed into “there is nothing.”</blockquote>
+
+  <hr>
+
+  <h2>What it detects</h2>
+  <ul>
+    <li><code>reentrancy.classic</code> — the same contract re-entered through the same function.</li>
+    <li><code>reentrancy.cross_function</code> — the same contract and code, re-entered through a different function.</li>
+  </ul>
+  <p>A finding requires six conditions (<code>R1</code>..<code>R6</code>) and produces five pieces of
+  evidence (<code>E1</code>..<code>E5</code>) — <strong>all five or nothing</strong>, enforced by the type system.</p>
+
+  <h2>Three outcomes, never two</h2>
+  <div class="card">
+    <span class="outcome o3">PATTERN_CANDIDATE</span> — the structure is present, with its evidence.<br>
+    <span class="outcome o1">NO_FINDING</span> — the pattern did not hold, on named grounds.<br>
+    <span class="outcome o2">INCONCLUSIVE</span> — the evidence does not support a verdict, and here is precisely why.
+  </div>
+
+  <h2>Networks</h2>
+  <span class="pill">Ethereum</span>
+  <span class="pill">Arbitrum One</span>
+  <p class="tag">Each admitted only after its trace shape, storage and frame semantics are <em>measured</em>, not assumed.</p>
+
+  <h2>Try the demo (no RPC key)</h2>
+  <pre class="code">cargo run -p evmx-api --features demo --bin evmx-demo
+# then open http://127.0.0.1:8080</pre>
+
+  <hr>
+
+  <h2>Documentation</h2>
+  <ul>
+    <li><a href="README.md">README</a></li>
+    <li><a href="CONTRIBUTING.md">Contributing</a></li>
+    <li><a href="SECURITY.md">Security</a></li>
+    <li><a href="docs/PROJECT_MAP.md">Project map</a></li>
+    <li><a href="LICENSE">License</a></li>
+  </ul>
+
+  <footer>
+    EVMX Proof Engine · Author &amp; maintainer:
+    <a href="https://github.com/EslaM-X">EslaM-X</a> ·
+    Dual-licensed Apache-2.0 OR MIT
+  </footer>
+
+</div>
+</body>
+</html>
