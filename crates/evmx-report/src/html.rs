@@ -157,7 +157,10 @@ pub fn page(a: &Analysis, lang: Lang) -> String {
 fn completed(r: &Report, lang: Lang) -> String {
     let (flagged, clear, unknown) = census(r);
     let chain = r.source.chain.unwrap_or("—");
-    let verdicts: String = r.verdicts.iter().map(|v| verdict_block(v, lang)).collect();
+    let verdicts: String = grouped(&r.verdicts)
+        .iter()
+        .map(|g| verdict_block(g, lang))
+        .collect();
 
     format!(
         r#"<section class="facts">
@@ -241,7 +244,45 @@ fn completed(r: &Report, lang: Lang) -> String {
     )
 }
 
-fn verdict_block(v: &Verdict, lang: Lang) -> String {
+/// Verdicts that say **exactly the same thing**, collapsed into one block.
+///
+/// # Why group rather than repeat
+///
+/// When both detectors reach the same named reason, the narrative is identical
+/// word for word. Printing it twice is correct and tedious, and a reader who
+/// skims will not notice the second block is not new information.
+///
+/// # And why not simply drop the duplicate
+///
+/// Because *two independent detectors agreeing* is itself a fact, and dropping
+/// one would hide it. So the block is rendered once and **both names are
+/// carried on it** — the agreement is shown, the repetition is not.
+///
+/// Findings are never grouped: each carries its own evidence, and evidence is
+/// what the block exists to show.
+fn grouped(verdicts: &[Verdict]) -> Vec<Vec<&Verdict>> {
+    let mut out: Vec<Vec<&Verdict>> = Vec::new();
+    for v in verdicts {
+        let joinable = v.evidence.is_none();
+        let slot = joinable
+            .then(|| {
+                out.iter_mut().find(|g| {
+                    let f = g[0];
+                    f.evidence.is_none() && f.status == v.status && f.reason == v.reason
+                        && f.detail == v.detail
+                })
+            })
+            .flatten();
+        match slot {
+            Some(g) => g.push(v),
+            None => out.push(vec![v]),
+        }
+    }
+    out
+}
+
+fn verdict_block(group: &[&Verdict], lang: Lang) -> String {
+    let v = group[0];
     let p = narrate::of_verdict(v, lang);
     let reason = match (v.reason, v.detail) {
         (Some(r), Some(d)) => format!("<span class=\"code-tag\">{}·{}</span>", esc(r), esc(d)),
@@ -252,19 +293,40 @@ fn verdict_block(v: &Verdict, lang: Lang) -> String {
         .map(|e| evidence_block(e, lang))
         .unwrap_or_default();
 
+    // Both names on one block: the agreement is the point, the repetition is not.
+    let det: String = group
+        .iter()
+        .map(|v| format!("<code class=\"det\">{}</code>", esc(&v.detector)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let agree = if group.len() > 1 {
+        format!(
+            "<p class=\"note agree\">{}</p>",
+            t(
+                lang,
+                "Two detectors reached this independently, by different pairing rules.",
+                "بلغ هذا كاشفان مستقلّان، بقاعدتَي اقترانٍ مختلفتين."
+            )
+        )
+    } else {
+        String::new()
+    };
+
     format!(
         r#"<article class="v {tone}">
   <div class="vhead">
-    <code class="det">{det}</code>
+    {det}
     <span class="badge">{label}</span>
     {reason}
   </div>
   <h3>{title}</h3>
+  {agree}
   {body}
   {ev}
 </article>"#,
         tone = p.tone.css(),
-        det = esc(&v.detector),
+        det = det,
+        agree = agree,
         label = esc(p.tone.label(lang)),
         reason = reason,
         title = esc(&p.title),
@@ -493,6 +555,7 @@ dd{margin:0}
 .code-tag{font-family:ui-monospace,Consolas,monospace;font-size:.72rem;
  color:var(--dim);direction:ltr}
 .dim{color:var(--dim);font-size:.85em}
+.agree{margin:.1rem 0 .5rem;font-style:italic}
 .chain{margin-top:1.2rem;padding-top:1rem;border-top:1px dashed var(--line)}
 .steps{list-style:none;margin:0;padding:0}
 .steps li{display:flex;gap:.85rem;padding:.6rem 0;border-bottom:1px solid var(--line)}

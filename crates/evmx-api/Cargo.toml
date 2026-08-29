@@ -10,6 +10,7 @@ repository.workspace   = true
 [dependencies]
 evmx-analysis = { path = "../evmx-analysis" }
 evmx-report   = { path = "../evmx-report" }
+evmx-core     = { path = "../evmx-core", optional = true }
 evmx-rpc      = { path = "../evmx-rpc" }
 serde_json    = { workspace = true }
 
@@ -21,7 +22,7 @@ tiny_http = "0.12"
 # (flate2, sha2), which no library consumer needs. Gating it keeps the
 # adapter lean for anyone embedding it.
 [features]
-demo = ["evmx-rpc/recorded"]
+demo = ["evmx-rpc/recorded", "dep:evmx-core"]
 
 [[bin]]
 name             = "evmx-demo"

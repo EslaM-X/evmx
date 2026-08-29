@@ -16,7 +16,10 @@
 //! with their provenance recorded. It runs offline, instantly, and shows real
 //! incidents rather than a contrived example. The constraint became the feature.
 
+use evmx_analysis::report::Status;
+use evmx_analysis::{Analysis, analyze};
 use evmx_api::{ContentType, respond};
+use evmx_core::B256;
 use evmx_rpc::{ChainId, RecordedProvider};
 use std::path::{Path, PathBuf};
 
@@ -27,6 +30,36 @@ struct Sample {
     tx: String,
     name: String,
     steps: u64,
+    /// What the engine actually says about it — **measured at startup**.
+    ///
+    /// Without this the list reads as eighteen exploits, which is false: most
+    /// of the corpus is negative or undetermined. Showing the real outcome per
+    /// row is the difference between a sample set and a highlight reel.
+    outcome: Outcome,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Flagged,
+    Clear,
+    Unknown,
+}
+
+impl Outcome {
+    fn css(self) -> &'static str {
+        match self {
+            Outcome::Flagged => "flagged",
+            Outcome::Clear => "clear",
+            Outcome::Unknown => "unknown",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Outcome::Flagged => "structure found",
+            Outcome::Clear => "pattern absent",
+            Outcome::Unknown => "undetermined",
+        }
+    }
 }
 
 fn main() -> std::io::Result<()> {
@@ -47,7 +80,13 @@ fn main() -> std::io::Result<()> {
             std::process::exit(1);
         }
     };
-    let samples = samples(&root, chain);
+    // Analysed once at startup. A demo that lists transactions without saying
+    // what the engine concludes about them is advertising, not evidence.
+    print!("analysing recorded evidence… ");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let samples = samples(&root, chain, &provider);
+    println!("{} transactions", samples.len());
+
     let index = landing(&samples, chain);
 
     let server = tiny_http::Server::http(ADDR)
@@ -86,7 +125,7 @@ fn fixtures() -> PathBuf {
 
 /// Reads the manifests directly. The demo owns its own chrome, so the
 /// `TraceProvider` contract stays free of a listing method it does not need.
-fn samples(root: &Path, chain: ChainId) -> Vec<Sample> {
+fn samples(root: &Path, chain: ChainId, provider: &RecordedProvider) -> Vec<Sample> {
     let mut out = Vec::new();
     let Ok(dir) = std::fs::read_dir(root) else {
         return out;
@@ -105,10 +144,23 @@ fn samples(root: &Path, chain: ChainId) -> Vec<Sample> {
         let (Some(tx), Some(name)) = (json["tx_hash"].as_str(), json["fixture"].as_str()) else {
             continue;
         };
+        let outcome = match tx.parse::<B256>().map(|h| analyze(provider, h)) {
+            Ok(Analysis::Completed(r)) => {
+                if r.verdicts.iter().any(|v| v.status == Status::PatternCandidate) {
+                    Outcome::Flagged
+                } else if r.verdicts.iter().any(|v| v.status == Status::Inconclusive) {
+                    Outcome::Unknown
+                } else {
+                    Outcome::Clear
+                }
+            }
+            _ => Outcome::Unknown,
+        };
         out.push(Sample {
             tx: tx.to_owned(),
             name: name.to_owned(),
             steps: json["steps"].as_u64().unwrap_or(0),
+            outcome,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -124,14 +176,26 @@ fn landing(samples: &[Sample], chain: ChainId) -> String {
             format!(
                 r#"<li>
   <button data-tx="{tx}">{name}</button>
+  <span class="tag {css}">{label}</span>
   <span class="dim">{steps} steps</span>
+  <button class="json" data-json="{tx}">JSON</button>
 </li>"#,
                 tx = esc(&s.tx),
                 name = esc(&pretty(&s.name)),
+                css = s.outcome.css(),
+                label = s.outcome.label(),
                 steps = s.steps
             )
         })
         .collect();
+
+    let (flagged, clear, unknown) = samples.iter().fold((0, 0, 0), |(f, c, u), s| {
+        match s.outcome {
+            Outcome::Flagged => (f + 1, c, u),
+            Outcome::Clear => (f, c + 1, u),
+            Outcome::Unknown => (f, c, u + 1),
+        }
+    });
 
     format!(
         r#"<!doctype html>
@@ -152,27 +216,48 @@ whose trace is stored and hash-verified, so this runs offline with no RPC key.</
 <p class="note">Chain <b>{chain}</b>. Only the transactions listed below are
 available offline; anything else needs a tracing provider.</p>
 
-<h2>Recorded incidents</h2>
+<h2>Recorded transactions</h2>
+<div class="dist">
+  <span class="tag flagged">{flagged} structure found</span>
+  <span class="tag clear">{clear} pattern absent</span>
+  <span class="tag unknown">{unknown} undetermined</span>
+</div>
+<p class="note">These are the engine's actual verdicts, computed at startup —
+not a curated list of exploits. Most of this corpus is <em>not</em> a finding,
+and that is the point: a detector that flags everything is worthless.</p>
+
 <ul class="samples">{rows}</ul>
 
-<p class="note">Each opens <code>POST /v1/report</code> — the same analysis
-<code>/v1/analyze</code> returns as JSON, rendered for a human.</p>
+<p class="note">The name opens <code>POST /v1/report</code> — a report for a
+human. <b>JSON</b> opens <code>POST /v1/analyze</code> — the same analysis as a
+machine contract, for a pipeline. Neither is derived from the other; they are
+one analysis in two representations.</p>
 </main>
 <script>
 // A plain fetch, then hand the rendered page to a new tab. No form-encoding
 // tricks: the API speaks JSON, so the page speaks JSON to it.
-const post = async (tx) => {{
+const post = async (tx, path = '/v1/report') => {{
   const w = window.open('', '_blank');
-  const r = await fetch('/v1/report', {{
+  const r = await fetch(path, {{
     method: 'POST',
     headers: {{ 'content-type': 'application/json' }},
     body: JSON.stringify({{ chain: "{name}", tx_hash: tx }})
   }});
-  w.document.write(await r.text());
-  w.document.close();
+  const body = await r.text();
+  if (path === '/v1/analyze') {{
+    const pre = w.document.createElement('pre');
+    pre.textContent = JSON.stringify(JSON.parse(body), null, 2);
+    pre.style.cssText = 'font:13px/1.6 ui-monospace,Consolas,monospace;padding:1.5rem';
+    w.document.body.appendChild(pre);
+  }} else {{
+    w.document.write(body);
+    w.document.close();
+  }}
 }};
 document.querySelectorAll('button[data-tx]').forEach(b =>
   b.onclick = () => post(b.dataset.tx));
+document.querySelectorAll('button[data-json]').forEach(a =>
+  a.onclick = () => post(a.dataset.json, '/v1/analyze'));
 document.getElementById('f').onsubmit = (e) => {{
   e.preventDefault();
   const v = document.getElementById('tx').value.trim();
@@ -184,6 +269,9 @@ document.getElementById('f').onsubmit = (e) => {{
         chain = chain.name().unwrap_or("—"),
         name = chain.name().unwrap_or("ethereum"),
         rows = rows,
+        flagged = flagged,
+        clear = clear,
+        unknown = unknown,
     )
 }
 
@@ -230,6 +318,19 @@ button[type=submit]{padding:.7rem 1.4rem;border:0;border-radius:8px;
 .samples button:hover{background:var(--bg);color:var(--accent)}
 .samples .dim{padding-right:1rem;white-space:nowrap}
 .dim{color:var(--dim);font-size:.85rem}
+.dist{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 .8rem}
+.tag{font-size:.72rem;font-weight:700;padding:.2em .7em;border-radius:999px;
+ letter-spacing:.02em;white-space:nowrap}
+.tag.flagged{background:#fdf0ec;color:#b3341f}
+.tag.clear{background:#eef6f1;color:#2f6b46}
+.tag.unknown{background:#fdf6e7;color:#8a6410}
+@media (prefers-color-scheme:dark){
+ .tag.flagged{background:#2e1a16;color:#ff8f75}
+ .tag.clear{background:#14261c;color:#7fd3a3}
+ .tag.unknown{background:#2a2110;color:#e8b950}}
+.json{flex:none;padding:.4rem 1rem;font-size:.72rem;color:var(--dim);border:0;
+ background:none;cursor:pointer;font-family:ui-monospace,Consolas,monospace}
+.json:hover{color:var(--accent);text-decoration:underline}
 .note{font-size:.85rem;color:var(--dim)}
 code{font-family:ui-monospace,Consolas,monospace;font-size:.85em}
 "#;
