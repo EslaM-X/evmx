@@ -5,6 +5,7 @@ members = [
     "crates/evmx-detectors",
     "crates/evmx-analysis",
     "crates/evmx-api",
+    "crates/evmx-report",
     "crates/evmx-rpc",
     "crates/evmx-state",
     "crates/evmx-trace",

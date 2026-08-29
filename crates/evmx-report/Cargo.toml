@@ -1,0 +1,17 @@
+[package]
+name         = "evmx-report"
+description  = "تقرير جنائي بشري القراءة فوق evmx-analysis — عرضٌ لا تحليل"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+
+# **بلا أي تبعية خارجية.** المُصيِّر يكتب HTML بيده: قالبٌ خارجيّ يضيف
+# تبعية ولغةً ثانية مقابل توفيرٍ لا يُذكر في ملفٍ واحد.
+[dependencies]
+evmx-analysis = { path = "../evmx-analysis" }
+
+[dev-dependencies]
+evmx-rpc  = { path = "../evmx-rpc", features = ["recorded"] }
+evmx-core = { path = "../evmx-core" }

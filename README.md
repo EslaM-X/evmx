@@ -1,128 +1,153 @@
 # EVMX — Proof Engine
 
-**EVMX makes EVM security claims reproducible, evidence-backed, and independently verifiable.**
+**Evidence-backed EVM transaction security analysis, with honest uncertainty.**
 
-A security finding today is usually a PDF, a screenshot, or a paragraph of prose. You cannot re-run it. You cannot check it. You have to trust whoever wrote it.
+EVMX takes a transaction hash and returns a verdict you can check. Not a score,
+not a confidence percentage — a named pattern, the five pieces of evidence that
+establish it, and their exact positions in the execution trace.
 
-EVMX replaces that with an artifact:
+And when the evidence does not support a verdict, it says so, and says why.
 
-```text
-transaction hash
-      ↓
-execution tree + state diff          ← derived, every item cites its source
-      ↓
-claim + evidence                     ← a detector may only say CANDIDATE
-      ↓
-reproduction on a recorded witness   ← re-executed, not asserted
-      ↓
-.evmxproof                           ← canonical bytes, content-addressed
-      ↓
-evmx verify --offline                ← anyone, no network, no trust in us
+```
+transaction hash ──► execution trace ──► typed evidence ──► verdict ──► report
 ```
 
-If the verdict says `PROOF_VERIFIED`, you can re-derive that verdict yourself from the file alone.
+---
+
+## What it detects, exactly
+
+Two detectors today, both for reentrancy, both defined in terms of trace
+structure rather than heuristics:
+
+| Detector | Pairing rule |
+|---|---|
+| `reentrancy.classic` | the same contract re-entered through **the same function** |
+| `reentrancy.cross_function` | the same contract and code, re-entered through **a different function** |
+
+A finding requires six conditions (`R1`..`R6`) and produces five pieces of
+evidence (`E1`..`E5`) — **all five or nothing**. A finding missing any one of
+them is not constructed at all; that is enforced by the type system, not by a
+runtime check.
+
+| | Evidence |
+|---|---|
+| `E1` | the external call — who called whom, with what value |
+| `E2` | the storage read that preceded it — contract, slot, value |
+| `E3` | the write that followed — before and after |
+| `E4` | the re-entry pair, with the full frame lineage between them |
+| `E5` | the **stale read** inside the inner frame |
+
+---
+
+## Three outcomes, never two
+
+Most tools answer *vulnerable* or *not vulnerable*. EVMX has a third answer, and
+treats it as a first-class result rather than a failure:
+
+| Verdict | Meaning |
+|---|---|
+| `PATTERN_CANDIDATE` | the structure is present, with its evidence |
+| `NO_FINDING` | the pattern did not hold — **on named grounds** |
+| `INCONCLUSIVE` | **the evidence does not support a verdict** — and here is precisely why |
+
+`INCONCLUSIVE` is not hedging. It carries a named cause (`SELECTOR_UNAVAILABLE`,
+`STALE_READ_UNDETERMINED`, …) and, where one exists, **what would lift it** —
+for example: re-capture the trace with memory enabled, and the selector becomes
+readable.
+
+This follows one rule applied everywhere in the engine:
+
+> **"We do not know" is never collapsed into "there is nothing."**
+
+---
+
+## What it does *not* claim
+
+These limits are enforced in the output, not buried in a footnote.
+
+- **`NO_FINDING` is not a clean bill of health.** One pattern was examined.
+  Other patterns, and vulnerabilities of entirely different classes, are outside
+  what was checked.
+- **A finding is a *structure*, not a loss.** EVMX reports that a
+  read → call → write chain with a stale read occurred. It does not establish
+  that funds moved, or that the contract is exploitable.
+- **No aggregate verdict exists.** Detectors are reported independently. Where
+  they disagree, that disagreement is information; the report type has no field
+  in which a combined score could be stored.
+- **Provenance is part of the result.** Every report states the chain, the
+  endpoint **host** (never the URL, never a key), and whether the trace came
+  from a live query or recorded evidence.
+
+---
+
+## Networks
+
+| Network | Status |
+|---|---|
+| Ethereum | supported |
+| Arbitrum One | supported — after a documented compatibility measurement |
+
+Each network is admitted only after its trace shape, storage semantics, frame
+semantics, precompile behaviour and payload limits are measured, not assumed.
+The Arbitrum measurement is written up in
+[`docs/24`](docs/24-multi-network-arbitrum.md), including what was **not**
+measured: Stylus (WASM) contracts remain an unmeasured boundary — neither
+claimed as supported nor treated as a defect.
+
+Chain identity is verified, never declared: live endpoints are checked with
+`eth_chainId` before a single trace is fetched, and recorded evidence carries
+its chain in its manifest so a fixture cannot be opened under the wrong network.
+
+---
+
+## Using it
+
+```bash
+# machine-readable
+POST /v1/analyze     {"chain":"ethereum","tx_hash":"0x…"}   ⟶ application/json
+
+# the same analysis, rendered for a human
+POST /v1/report      {"chain":"ethereum","tx_hash":"0x…"}   ⟶ text/html
+POST /v1/report/ar                                          ⟶ text/html (Arabic)
+```
+
+Both routes are one analysis in two representations — a test asserts that every
+detector name and every reason code present in the JSON also appears in the
+rendered page. The renderer may add words; it can never drop a verdict.
+
+The HTML report is **self-contained**: no scripts, no fonts, no external assets.
+It opens identically a year later, offline.
+
+---
+
+## Reproducibility
+
+Findings are not reproducible in principle — they are reproducible in fact.
+
+- **19 frozen fixtures**, each a real mainnet transaction with its trace hashed
+  and its provenance recorded.
+- **351 tests**, no network required. Live-network tests exist and are
+  `#[ignore]`d by default: a test whose result depends on network conditions
+  tests the network, not the code.
+- **Guards are proven by mutation.** Each is broken deliberately, the failing
+  tests are recorded, and the file is restored and byte-compared. A guard no
+  test can break is not a guard.
 
 ---
 
 ## Status
 
-**Pre-implementation. Zero lines of Rust.**
+The core is closed and tagged. The `detector_known_positive` gate stands at
+**2 of 3**: two historical incidents are anchored to independent published
+sources at the level of the specific contract, variable and values. No third
+case in the current corpus meets that bar, and none was manufactured to reach
+the number — see [`docs/23`](docs/23-ff-gate-closure.md).
 
-The architecture, threat model, proof format, and milestone criteria are written and reviewed. One question blocks the freeze — which RPC endpoint can actually serve what EVMX needs — and it is being answered with a tool, not an opinion:
-
-| | |
-|---|---|
-| Architecture | `ARCHITECTURE REVIEW — ROUND 2` |
-| Blocker | `OQ-01` — provider capability, see [docs/provider-eval.md](docs/provider-eval.md) |
-| Scope | v0.1 → v0.5 |
-| Implementation | starts only after `ARCHITECTURE FROZEN` |
-
-Writing the design before the code is the point, not a delay. A tool whose output is supposed to be *proof* cannot discover its own determinism rules halfway through.
+That gap is a corpus limit, and it is published rather than papered over. It is
+also the shortest honest summary of how this project is built.
 
 ---
 
-## What makes it different
+## Licence
 
-**The verdict is computed, never read.** `evmx verify` recomputes the decision function from the evidence and compares it to the stored verdict. Editing the verdict field in a proof file makes the file invalid, not more convincing.
-
-**Proofs are self-contained.** Each artifact embeds the state witness it was produced from. Verification runs offline: no RPC, no archive node, no dependency on the original provider still existing.
-
-**Canonical bytes.** Same input produces the same bytes and the same hash, on any machine. The serialization rules are a versioned specification with their own test vectors — including the boring questions like whether `0x01` or `0x1` is canonical, and why a storage slot is always 32 bytes even when the node returns four.
-
-**Detectors cannot promote themselves.** A detector's ceiling is `PATTERN_CANDIDATE`. Only the proof engine can go beyond it, and only by re-executing.
-
-**Ambiguity is a result.** Conflicting evidence resolves to `INCONCLUSIVE`, never to a guess. So does a non-deterministic replay, an incomplete environment, or a trace too large to process.
-
-**No AI in the verdict path.** Not as a policy preference — as a structural invariant. An LLM may explain a finished proof to a human; it may never contribute to one.
-
----
-
-## Verdict vocabulary
-
-| Verdict | Meaning |
-|---|---|
-| `PATTERN_CANDIDATE` | A detector fired. Reproduction was not attempted. |
-| `PROOF_VERIFIED` | The behavior was reproduced deterministically at the recorded block, in the recorded environment, from the recorded witness. |
-| `REPRODUCTION_FAILED` | The replay ran and did not match the claim. |
-| `REJECTED` | The evidence structurally contradicts the claim. |
-| `INCONCLUSIVE` | Not decidable: incomplete evidence, conflict, missing witness, or resource limit. |
-
-There is no `CONFIRMED`. The word implied a broader claim than anything actually proven.
-
-`PROOF_VERIFIED` does **not** mean a contract is exploitable in other states, at other blocks, or profitably. The verifier prints that scope statement on every run, including successful ones. A tool that hides its limits is lying by omission.
-
----
-
-## What this is not
-
-- Not a scanner that reports 30 vulnerability classes. It ships with one detector, deliberately.
-- Not a replacement for an audit.
-- Not a claim that a single RPC provider tells the truth. With one source, a consistently dishonest provider is undetectable — a structural limit, stated in every proof, and the reason multi-client differential testing exists on the roadmap.
-- Not cryptographically signed. Hashes protect against accidental tampering and lazy forgery, not against someone who owns the file and rebuilds it.
-
----
-
-## Documentation
-
-| Document | Answers |
-|---|---|
-| [PROJECT_MAP](docs/PROJECT_MAP.md) | Decisions, risks, open questions, freeze gate |
-| [01 — Tech stack](docs/01-tech-stack.md) | Pinned versions, per-crate dependency matrix, banned list |
-| [02 — System flow](docs/02-system-flow.md) | Stage by stage, with explicit failure conditions |
-| [03 — Architecture](docs/03-architecture.md) | Crate boundaries, traits, data models |
-| [04 — Logging](docs/04-logging.md) | Structured tracing, secret-leak prevention |
-| [05 — Proof format](docs/05-proof-format.md) | Canonicalization, schema, verdict truth table, verification checks |
-| [06 — Milestones](docs/06-milestones.md) | v0.1→v0.5 with measurable success criteria |
-| [07 — Threat model](docs/07-threat-model.md) | Trust boundaries, attack scenarios, invariants |
-| [08 — Fixtures registry](docs/08-fixtures-registry.md) | Regression corpus as a first-class asset |
-
-Documentation is currently written in Arabic with English technical terms; all identifiers, schemas, and code are English. English translation is scheduled for the first public release.
-
----
-
-## Provider capability check
-
-The one tool that exists today. It decides whether an RPC endpoint can serve EVMX, and it refuses to guess:
-
-```bash
-powershell -ExecutionPolicy Bypass -File .\tools\rpc-provider-check.ps1 -Name "candidate"
-```
-
-Five mandatory capabilities, one measurement, four possible states per check (`PASS` / `FAIL` / `INCONCLUSIVE` / `SKIPPED`). A single failed mandatory capability rejects the endpoint regardless of price. The archive test cannot be satisfied by a claim — it requires two values that can only differ if the node genuinely serves historical state.
-
----
-
-## License
-
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
-`SPDX-License-Identifier: MIT OR Apache-2.0`
-
-Copyright (c) 2026 Eslam Hesham Ramadan Ebady.
-
----
-
-## Disclaimer
-
-EVMX is an independent project. **It is not affiliated with, sponsored by, or endorsed by the Ethereum Foundation**, nor by any client team, RPC provider, or organization named in this repository. References to Ethereum clients, specifications, and tooling are technical references only.
-
-Provider evaluation results published here describe **a specific endpoint at a specific time under specific parameters**, and nothing more. They are not a rating of any company or product.
+Dual-licensed under Apache-2.0 or MIT.

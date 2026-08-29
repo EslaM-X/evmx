@@ -59,7 +59,7 @@ fn request_body(tx: &str) -> String {
 fn the_api_and_the_direct_analysis_agree_on_every_verdict() {
     let tx: B256 = LENDF_ME.parse().unwrap();
 
-    let (code, body) = respond(
+    let (code, _ct, body) = respond(
         &replay_of(tx),
         "POST",
         ANALYZE_PATH,
@@ -92,7 +92,7 @@ fn the_api_and_the_direct_analysis_agree_on_every_verdict() {
 #[test]
 fn the_agreement_is_not_vacuous() {
     let tx: B256 = LENDF_ME.parse().unwrap();
-    let (_, body) = respond(
+    let (_, _ct, body) = respond(
         &replay_of(tx),
         "POST",
         ANALYZE_PATH,
@@ -141,7 +141,7 @@ fn the_status_code_describes_the_request_not_the_verdict() {
         ("{".to_owned(), 400, "INVALID_REQUEST"),
     ];
     for (body, want_code, want_status) in cases {
-        let (code, out) = respond(&p, "POST", ANALYZE_PATH, &body);
+        let (code, _ct, out) = respond(&p, "POST", ANALYZE_PATH, &body);
         let json: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(code, want_code, "{body}");
         assert_eq!(json["status"], want_status, "{body}");
@@ -159,7 +159,7 @@ fn routing_errors_share_the_response_shape() {
         ("POST", "/v1/nope", 404),
         ("POST", "/", 404),
     ] {
-        let (code, body) = respond(&p, method, path, "");
+        let (code, _ct, body) = respond(&p, method, path, "");
         assert_eq!(code, want, "{method} {path}");
         let json: serde_json::Value = serde_json::from_str(&body).expect("جسمٌ مقروء");
         assert_eq!(json["status"], "INVALID_REQUEST");

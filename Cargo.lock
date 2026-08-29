@@ -852,6 +852,7 @@ version = "0.1.0"
 dependencies = [
  "evmx-analysis",
  "evmx-core",
+ "evmx-report",
  "evmx-rpc",
  "serde_json",
  "tiny_http",
@@ -875,6 +876,15 @@ dependencies = [
  "evmx-trace",
  "flate2",
  "serde_json",
+]
+
+[[package]]
+name = "evmx-report"
+version = "0.1.0"
+dependencies = [
+ "evmx-analysis",
+ "evmx-core",
+ "evmx-rpc",
 ]
 
 [[package]]

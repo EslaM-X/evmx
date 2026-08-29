@@ -9,6 +9,7 @@ repository.workspace   = true
 
 [dependencies]
 evmx-analysis = { path = "../evmx-analysis" }
+evmx-report   = { path = "../evmx-report" }
 evmx-rpc      = { path = "../evmx-rpc" }
 serde_json    = { workspace = true }
 
