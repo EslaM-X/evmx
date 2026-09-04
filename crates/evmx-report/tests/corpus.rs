@@ -30,7 +30,7 @@ fn traces() -> PathBuf {
 /// Every recorded transaction, with the chain it belongs to.
 fn corpus() -> Vec<(String, ChainId)> {
     let mut out = Vec::new();
-    for chain in [ChainId::ETHEREUM, ChainId::ARBITRUM_ONE] {
+    for chain in [ChainId::ETHEREUM, ChainId::ARBITRUM_ONE, ChainId::BASE_MAINNET] {
         let Ok(dir) = std::fs::read_dir(traces()) else {
             continue;
         };
@@ -63,7 +63,7 @@ fn analysed() -> &'static [(String, ChainId, Analysis)] {
     static CACHE: OnceLock<Vec<(String, ChainId, Analysis)>> = OnceLock::new();
     CACHE.get_or_init(|| {
         let mut out = Vec::new();
-        for chain in [ChainId::ETHEREUM, ChainId::ARBITRUM_ONE] {
+        for chain in [ChainId::ETHEREUM, ChainId::ARBITRUM_ONE, ChainId::BASE_MAINNET] {
             let Ok(p) = RecordedProvider::open(traces(), chain) else {
                 continue;
             };

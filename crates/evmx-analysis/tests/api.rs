@@ -55,11 +55,13 @@ fn the_detector_selection_travels_over_the_wire() {
 
 /// **شبكةٌ مجهولة تُرفض — ولا تُفترض شبكة.**
 ///
-/// وهذا ما يجعل إضافة شبكةٍ لاحقًا **قرارًا** لا أثرًا جانبيًا: اليوم يُعرف
-/// اسمٌ واحد، وما عداه مرفوض بالاسم.
+/// وهذا ما يجعل إضافة شبكةٍ لاحقًا **قرارًا** لا أثرًا جانبيًا: اليوم تُعرف
+/// أسماءٌ ثلاثة، وما عداه مرفوض بالاسم. ولأن `base` صارت اسمًا معروفًا
+/// (`ChainId::BASE_MAINNET`)، انحسرت القائمةُ إلى ما **لا** يعرفه الـresolver —
+/// فالطلبُ لشبكةٍ معروفةٍ بمزوّدٍ لا يخدمها له اختبارٌ مستقلّ أدناه.
 #[test]
 fn an_unknown_chain_is_refused_never_assumed() {
-    for chain in ["arbitrum", "base", "", "ETHEREUM"] {
+    for chain in ["arbitrum", "optimism", "", "ETHEREUM"] {
         let a = body(&format!(r#"{{"chain":"{chain}","tx_hash":"{LENDF_ME}"}}"#));
         match a {
             Analysis::InvalidRequest { reason } => {

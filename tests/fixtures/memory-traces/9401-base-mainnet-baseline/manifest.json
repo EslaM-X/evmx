@@ -1,0 +1,19 @@
+{
+    "schema": "1",
+    "chain": 8453,
+    "note": "structLogs captured with enableMemory=true. Stored OUTSIDE sources/ because sources/ is frozen and enters content_hash. Hash is over the UNCOMPRESSED payload.",
+    "fixture": "9401-base-mainnet-baseline",
+    "tx_hash": "0xda5b56cbd70f4a76a13f973f8b13d3de42b4556d484667e3a36585108cee108d",
+    "block_number": 50845852,
+    "id": "S7",
+    "method": "debug_traceTransaction",
+    "tracer": "structLogs",
+    "config": "enableMemory=true",
+    "source_host": "cosmological-greatest-resonance.base-mainnet.quiknode.pro",
+    "source_note": "Base Mainnet - أول دليل على شبكة Layer-2 ثالثة. التقط بعد قياس حي موثق: chainId=8453، معاملة DeFi متوسطة (1,826 خطوة · عمق 8 · 8 نداءات).",
+    "stored_as": "S7.raw.gz",
+    "payload_bytes": 1122228,
+    "on_disk_bytes": 35130,
+    "steps": 1826,
+    "raw_sha256": "0x9663a9cad06314c989bc3cf9d8cf13b580cdf372f4ea92e262de8d66c7c74278"
+}

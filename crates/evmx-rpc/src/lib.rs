@@ -71,22 +71,33 @@ impl ChainId {
     /// الذي بُني حارس `eth_chainId` لمنعه.
     pub const ARBITRUM_ONE: Self = Self(42161);
 
-    /// الاسم المتعارَف، إن كان معروفًا.
+    /// **Base Mainnet** — إضافةٌ ثالثة، مضافةٌ بعد قياسٍ لا بافتراض
+    /// (`probe_base.rs`): العنوان خدم `0x2105` وأعاد `structLogs` كاملةً في
+    /// معاملتين (بسيطة + تهجين/swap معقَّدة، 20,509 خطوة · عمق 8 · 33 نداءًا).
+    ///
+    /// والاسم `base` لا `base-mainnet`: فعلى Base جميع القيم EVM قياسية، ولا
+    /// فرعُ شبكةٍ يحمل اسمًا يلتبس، فبقي الاسم قصيرًا. ورغم ذلك فإضافةُ أي
+    /// شبكة تبقى **بقياسٍ لا بافتراض**، و`eth_chainId` حارسُها.
+    pub const BASE_MAINNET: Self = Self(8453);
+
+    /// الاسم المتعارف، إن كان معروفًا.
     ///
     /// و`None` ليست عطبًا: شبكةٌ برقمٍ لا نعرف اسمها تبقى **مُعرَّفة برقمها**.
     pub fn name(self) -> Option<&'static str> {
         match self.0 {
             1 => Some("ethereum"),
             42161 => Some("arbitrum-one"),
+            8453 => Some("base"),
             _ => None,
         }
     }
 
-    /// من الاسم المتعارَف. واسمٌ مجهول ⇒ `None` — **لا افتراضَ للشبكة**.
+    /// من الاسم المتعارف. واسمٌ مجهول ⇒ `None` — **لا افتراضَ للشبكة**.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "ethereum" => Some(Self::ETHEREUM),
             "arbitrum-one" => Some(Self::ARBITRUM_ONE),
+            "base" => Some(Self::BASE_MAINNET),
             _ => None,
         }
     }
@@ -255,5 +266,29 @@ pub trait TraceProvider {
     /// الحدّ الذي يطبّقه هذا المنفِّذ.
     fn max_payload_bytes(&self) -> usize {
         DEFAULT_MAX_PAYLOAD_BYTES
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Base مرتبطة باسمٍ ورقمٍ ثابتين** (`EIP-155: 8453`).
+    ///
+    /// وهو اختبار افتراضي بلا شبكة: هويّة Base ثابتة في النظام، والقياس
+    /// الحيّ `eth_chainId = 0x2105` أُجري في `probe_base.rs` — لا افتراضًا.
+    #[test]
+    fn base_is_a_known_network() {
+        assert_eq!(ChainId::BASE_MAINNET.0, 8453);
+        assert_eq!(ChainId::BASE_MAINNET.name(), Some("base"));
+        assert_eq!(ChainId::from_name("base"), Some(ChainId::BASE_MAINNET));
+    }
+
+    /// ولا يُرجع الاسمُ المجهول افتراضًا: `base` صريحةٌ لا تُخمَّن.
+    #[test]
+    fn unknown_names_stay_unknown() {
+        assert_eq!(ChainId::from_name("base-mainnet"), None);
+        assert_eq!(ChainId::from_name("optimism"), None);
+        assert_eq!(ChainId(8453).name(), Some("base"));
     }
 }

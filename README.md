@@ -18,7 +18,7 @@ And when the evidence does not support a verdict, it says so — and says why.
 [![Edition](https://img.shields.io/badge/edition-2024-4d4d4d?style=flat-square)](Cargo.toml)
 [![License](https://img.shields.io/badge/license-Apache--2.0%20%7C%20MIT-green?style=flat-square)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-351%20passing-brightgreen?style=flat-square)](crates)
-[![Networks](https://img.shields.io/badge/networks-Ethereum%20%7C%20Arbitrum%20One-6f42c1?style=flat-square)](docs/24-multi-network-arbitrum.md)
+[![Networks](https://img.shields.io/badge/networks-Ethereum%20%7C%20Arbitrum%20One%20%7C%20Base-6f42c1?style=flat-square)](docs/25-multi-network-base.md)
 [![Workspace](https://img.shields.io/badge/workspace-8%20crates-1c7ed6?style=flat-square)](Cargo.toml)
 
 </div>
@@ -137,13 +137,14 @@ These limits are enforced in the output, not buried in a footnote.
 |---|---|
 | Ethereum | supported |
 | Arbitrum One | supported — after a documented compatibility measurement |
+| Base | supported — after a documented compatibility measurement |
 
 Each network is admitted only after its trace shape, storage semantics, frame
 semantics, precompile behaviour and payload limits are **measured, not assumed**.
 The Arbitrum measurement is written up in
-[`docs/24`](docs/24-multi-network-arbitrum.md), including what was **not**
-measured: Stylus (WASM) contracts remain an unmeasured boundary — neither claimed
-as supported nor treated as a defect.
+[`docs/24`](docs/24-multi-network-arbitrum.md), and the Base measurement in
+[`docs/25`](docs/25-multi-network-base.md) — each including what was **not**
+measured, so the boundary stays honest.
 
 Chain identity is **verified, never declared**: live endpoints are checked with
 `eth_chainId` before a single trace is fetched, and recorded evidence carries its
@@ -264,7 +265,7 @@ Findings are not reproducible *in principle* — they are reproducible **in fact
 
 - **19 frozen fixtures**, each a real mainnet transaction with its trace hashed
   and its provenance recorded.
-- **351 tests**, no network required. Live-network tests exist and are
+- **382 tests**, no network required. Live-network tests exist and are
   `#[ignore]`d by default: a test whose result depends on network conditions tests
   the network, not the code.
 - **Guards are proven by mutation.** Each guard is deliberately broken, the
@@ -312,6 +313,7 @@ The repository's internal design log lives in [`docs/`](docs/), led by
 | [`20-b5-historical-corpus`](docs/20-b5-historical-corpus.md) | the historical-incident corpus |
 | [`23-ff-gate-closure`](docs/23-ff-gate-closure.md) | the `detector_known_positive` gate |
 | [`24-multi-network-arbitrum`](docs/24-multi-network-arbitrum.md) | the Arbitrum One measurement |
+| [`25-multi-network-base`](docs/25-multi-network-base.md) | the Base measurement |
 
 ---
 
@@ -326,8 +328,9 @@ feature-count:
    first-class utility that fits inside a researcher's daily workflow.
 3. **Provider-aware compatibility layer** — publish the measured provider
    capability model so live tracing is predictable across endpoints.
-4. **Network expansion on demand** — a third network is added only when there is
-   a commercial request or a measured capability, never for logo count.
+4. **Network expansion on demand** — Base joined on a measured capability; any
+   further network is added only when there is a commercial request or a measured
+   capability, never for logo count.
 
 ---
 
